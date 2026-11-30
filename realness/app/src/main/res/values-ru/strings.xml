@@ -306,9 +306,11 @@
     <string name="airpods_beacon_note">Пассивный режим BLE-маячка: заряд L/R/кейса и состояние крышки читаются из BLE-пакетов Apple без root.</string>
     <string name="airpods_airoha_active_note">Активный режим Airoha RACE: точный заряд, ANC/Прозрачность и игровой режим без FlyCC.</string>
     <string name="airpods_huilian_active_note">Активный режим Huilian StarFun: заряд, ANC/Прозрачность, EQ, автопауза и игровой режим без StarFun.</string>
+    <string name="airpods_jieli_active_note">Активный режим JieLi RCSP: точный заряд, ANC/Прозрачность, 10-полосный EQ и игровой режим.</string>
     <string name="airpods_replica_badge">Реплика (BLE)</string>
     <string name="airpods_replica_chip">Реплика · Airoha (%s)</string>
     <string name="airpods_replica_huilian_chip">Реплика · Huilian (%s)</string>
+    <string name="airpods_replica_generic_chip">Реплика · %s</string>
     <string name="airpods_lid_open">Крышка кейса открыта</string>
     <string name="airpods_lid_closed">Крышка кейса закрыта</string>
 

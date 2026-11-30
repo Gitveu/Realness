@@ -80,10 +80,15 @@ jobs:
         run: |
           VERSION=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' realness/app/build.gradle.kts | head -n 1)
           TAG="v${VERSION}"
+          PRERELEASE_FLAG=""
+          case "$VERSION" in
+            *-*) PRERELEASE_FLAG="--prerelease" ;;
+          esac
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.apk --clobber
           else
             gh release create "$TAG" dist/*.apk \
+              $PRERELEASE_FLAG \
               --title "realness ${TAG}" \
               --generate-notes
           fi

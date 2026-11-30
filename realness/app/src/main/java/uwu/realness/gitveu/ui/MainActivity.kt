@@ -2185,7 +2185,10 @@ fun AirPodsBeaconCard(
     protocolName: String? = null,
     isPassiveMode: Boolean = true
 ) {
-    val isHuilian = protocolName?.contains("Huilian", ignoreCase = true) == true
+    val isHuilian = protocolName?.contains("Huilian", ignoreCase = true) == true ||
+        replicaChipInfo?.contains("Huilian", ignoreCase = true) == true
+    val isJieli = protocolName?.contains("JieLi", ignoreCase = true) == true ||
+        replicaChipInfo?.contains("JieLi", ignoreCase = true) == true
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -2209,7 +2212,15 @@ fun AirPodsBeaconCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 val replicaTag = when {
-                    !replicaChipInfo.isNullOrBlank() && isHuilian -> stringResource(R.string.airpods_replica_huilian_chip, replicaChipInfo)
+                    !replicaChipInfo.isNullOrBlank() && isJieli ->
+                        stringResource(R.string.airpods_replica_generic_chip, replicaChipInfo)
+                    !replicaChipInfo.isNullOrBlank() && isHuilian -> {
+                        if (replicaChipInfo.contains("Huilian", ignoreCase = true)) {
+                            stringResource(R.string.airpods_replica_generic_chip, replicaChipInfo)
+                        } else {
+                            stringResource(R.string.airpods_replica_huilian_chip, replicaChipInfo)
+                        }
+                    }
                     !replicaChipInfo.isNullOrBlank() -> stringResource(R.string.airpods_replica_chip, replicaChipInfo)
                     !protocolName.isNullOrBlank() -> protocolName
                     isLikelyReplica -> stringResource(R.string.airpods_replica_badge)
@@ -2233,6 +2244,7 @@ fun AirPodsBeaconCard(
                     text = stringResource(
                         when {
                             !isPassiveMode && isHuilian -> R.string.airpods_huilian_active_note
+                            !isPassiveMode && isJieli -> R.string.airpods_jieli_active_note
                             !isPassiveMode -> R.string.airpods_airoha_active_note
                             else -> R.string.airpods_beacon_note
                         }

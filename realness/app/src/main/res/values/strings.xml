@@ -306,9 +306,11 @@
     <string name="airpods_beacon_note">Passive BLE beacon mode: L/R/Case battery and case lid state are read from Apple BLE broadcasts without root.</string>
     <string name="airpods_airoha_active_note">Airoha RACE active mode: live battery, ANC/Transparency, and Game Mode without FlyCC.</string>
     <string name="airpods_huilian_active_note">Huilian StarFun active mode: live battery, ANC/Transparency, EQ, In-Ear detection, and Game Mode without StarFun.</string>
+    <string name="airpods_jieli_active_note">JieLi RCSP active mode: live battery, ANC/Transparency, 10-band EQ, and Game Mode.</string>
     <string name="airpods_replica_badge">Replica (BLE)</string>
     <string name="airpods_replica_chip">Replica · Airoha (%s)</string>
     <string name="airpods_replica_huilian_chip">Replica · Huilian (%s)</string>
+    <string name="airpods_replica_generic_chip">Replica · %s</string>
     <string name="airpods_lid_open">Case lid open</string>
     <string name="airpods_lid_closed">Case lid closed</string>
 

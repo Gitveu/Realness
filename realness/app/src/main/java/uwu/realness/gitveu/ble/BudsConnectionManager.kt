@@ -128,6 +128,10 @@ class BudsConnectionManager(private val context: Context) {
     private var airPodsBestRssi: Int = Int.MIN_VALUE
     private var airPodsBestAddr: String? = null
     private var airPodsMatchedExactMac: Boolean = false
+    private var airPodsLastHeader4: ByteArray? = null
+    private var airPodsLastTail12: ByteArray? = null
+    private var airPodsLastTriplet3: ByteArray? = null
+    private var airPodsUseByte12Triplet: Boolean = false
     private var lastBeaconLogMs: Long = 0L
     private val lastAirPodsBeaconByMac = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, AirPodsBeaconProtocol.BeaconTelemetry>>()
     private var airPodsScanStopJob: Job? = null
@@ -136,7 +140,10 @@ class BudsConnectionManager(private val context: Context) {
     private var replicaProbeJob: Job? = null
     private var jieliSeq: Int = 1
     private var jieliAuthDone: Boolean = false
+    private var jieliStep1Verified: Boolean = false
+    private var jieliSentPass: Boolean = false
     private var jieliHostChallenge: ByteArray? = null
+    private var jieliLastAuthResp: ByteArray? = null
     private val jieliVoiceDetails = mutableMapOf<Int, ByteArray>()
     private var jieliDynamicEq: Boolean = true
 
@@ -376,6 +383,10 @@ class BudsConnectionManager(private val context: Context) {
         airPodsBestRssi = Int.MIN_VALUE
         airPodsBestAddr = null
         airPodsMatchedExactMac = false
+        airPodsLastHeader4 = null
+        airPodsLastTail12 = null
+        airPodsLastTriplet3 = null
+        airPodsUseByte12Triplet = false
         lastBeaconLogMs = 0L
 
         // Instant zero-radio SDP UUID fingerprint check:
@@ -475,7 +486,52 @@ class BudsConnectionManager(private val context: Context) {
             log("AirPods auto-probe: checking Airoha SPP & Huilian StarFun (C0)...")
             if (tryProbeAirohaSppSilent(device, gen)) return@launch
             if (gen != sessionGen.get() || promotedReplicaFamily != null) return@launch
-            tryConnectHuilianSpp(device, gen, silentProbe = true)
+            if (tryConnectHuilianSpp(device, gen, silentProbe = true)) return@launch
+            if (gen == sessionGen.get() && promotedReplicaFamily == null) {
+                log("AirPods auto-probe finished: no active RCSP/RACE/Huilian channel -> staying in BLE beacon + HFP mode")
+            }
+        }
+    }
+
+    private fun isJieliEchoChunk(slice: ByteArray, sentChunks: List<ByteArray>): Boolean {
+        if (slice.isEmpty()) return false
+        if (sentChunks.any { it.contentEquals(slice) }) return true
+        // Also detect concatenated echoes of consecutive TX writes
+        var off = 0
+        var matched = 0
+        while (off < slice.size) {
+            val match = sentChunks.firstOrNull { tx ->
+                tx.isNotEmpty() && off + tx.size <= slice.size &&
+                    (0 until tx.size).all { i -> slice[off + i] == tx[i] }
+            } ?: return false
+            off += match.size
+            matched++
+        }
+        return matched > 0
+    }
+
+    private fun isGenuineJieliProbeItem(
+        item: JieliRcspProtocol.StreamItem,
+        hostChallenge: ByteArray?,
+        lastAuthResp: ByteArray?,
+        sentPass: Boolean
+    ): Boolean {
+        return when (item) {
+            is JieliRcspProtocol.StreamItem.Rcsp -> {
+                val pkt = item.packet
+                !pkt.isCommand ||
+                    pkt.opcode == JieliRcspProtocol.OP_ADV_DEVICE_NOTIFY ||
+                    pkt.opcode == JieliRcspProtocol.OP_SYS_INFO_AUTO_UPDATE
+            }
+            is JieliRcspProtocol.StreamItem.AuthMsg -> {
+                val raw = item.raw
+                when (raw[0].toInt() and 0xFF) {
+                    0x00 -> hostChallenge == null || !raw.contentEquals(hostChallenge)
+                    0x01 -> lastAuthResp == null || !raw.contentEquals(lastAuthResp)
+                    0x02 -> raw.contentEquals(JieliRcspProtocol.AUTH_PASS) && !sentPass
+                    else -> false
+                }
+            }
         }
     }
 
@@ -495,76 +551,132 @@ class BudsConnectionManager(private val context: Context) {
                 return false
             }
 
-            if (silentProbe) {
-                // Send JieLi RCSP auth reset + challenge + direct GetADVInfo (0xC1) to verify real JieLi RCSP response
-                val confirmed = try {
-                    val out = sock.outputStream
-                    val inp = sock.inputStream
-                    jieliHostChallenge = JieliRcspProtocol.buildAuthChallenge()
-                    jieliAuthDone = false
-                    out.write(JieliRcspProtocol.AUTH_RESET)
-                    out.flush()
-                    delay(180)
-                    out.write(jieliHostChallenge!!)
-                    out.flush()
-                    delay(220)
-                    out.write(JieliRcspProtocol.buildGetAdvInfo(nextJieliSeq()))
-                    out.flush()
-                    val probeDeadline = System.currentTimeMillis() + 1_300L
-                    val buf = ByteArray(256)
-                    var acc = ByteArray(0)
-                    var gotJieli = false
-                    while (System.currentTimeMillis() < probeDeadline && gen == sessionGen.get()) {
-                        val avail = try { inp.available() } catch (_: Exception) { 0 }
-                        if (avail > 0) {
-                            val n = inp.read(buf, 0, minOf(avail, buf.size))
-                            if (n > 0) {
-                                val slice = buf.copyOfRange(0, n)
-                                log("RX JieLi probe [$label]: ${slice.joinToString(" ") { "%02X".format(it) }}")
-                                acc += slice
-                                val (items, rem) = JieliRcspProtocol.parseStream(acc, acceptRawAuth = true)
-                                acc = rem
-                                if (items.isNotEmpty()) {
-                                    gotJieli = true
-                                    bluetoothSocket = sock
-                                    socketInputStream = inp
-                                    socketOutputStream = out
-                                    promotedReplicaFamily = BudsProtocol.ProtocolFamily.JIELI_RCSP
-                                    activeTransport = ActiveTransport.RFCOMM_SPP
-                                    _connectionState.value = BleConnectionState.CONNECTED
-                                    log("✓ Auto-detected JieLi RCSP replica via $label!")
-                                    for (item in items) handleIncomingJieliItem(item)
-                                    break
-                                }
+            // Verify the remote port actually speaks JieLi RCSP and is not an SPP echo/loopback stub
+            val confirmed = try {
+                val out = sock.outputStream
+                val inp = sock.inputStream
+                val challenge = JieliRcspProtocol.buildAuthChallenge()
+                jieliHostChallenge = challenge
+                jieliLastAuthResp = null
+                jieliAuthDone = false
+                jieliStep1Verified = false
+                jieliSentPass = false
+                val advReq = JieliRcspProtocol.buildGetAdvInfo(nextJieliSeq())
+                val sentChunks = mutableListOf(
+                    JieliRcspProtocol.AUTH_RESET,
+                    challenge,
+                    advReq
+                )
+
+                out.write(JieliRcspProtocol.AUTH_RESET)
+                out.flush()
+                delay(180)
+                out.write(challenge)
+                out.flush()
+                delay(220)
+                out.write(advReq)
+                out.flush()
+
+                val probeDeadline = System.currentTimeMillis() + 1_300L
+                val buf = ByteArray(256)
+                var acc = ByteArray(0)
+                var gotJieli = false
+                var sawEcho = false
+                val deferredItems = mutableListOf<JieliRcspProtocol.StreamItem>()
+
+                while (System.currentTimeMillis() < probeDeadline && gen == sessionGen.get()) {
+                    val avail = try { inp.available() } catch (_: Exception) { 0 }
+                    if (avail > 0) {
+                        val n = inp.read(buf, 0, minOf(avail, buf.size))
+                        if (n > 0) {
+                            val slice = buf.copyOfRange(0, n)
+                            log("RX JieLi probe [$label]: ${slice.joinToString(" ") { "%02X".format(it) }}")
+                            if (isJieliEchoChunk(slice, sentChunks)) {
+                                sawEcho = true
+                                delay(60)
+                                continue
                             }
+                            acc += slice
+                            val (items, rem) = JieliRcspProtocol.parseStream(acc, acceptRawAuth = true)
+                            acc = rem
+                            for (item in items) {
+                                if (!isGenuineJieliProbeItem(item, challenge, jieliLastAuthResp, jieliSentPass)) {
+                                    sawEcho = true
+                                    continue
+                                }
+                                if (item is JieliRcspProtocol.StreamItem.AuthMsg &&
+                                    (item.raw[0].toInt() and 0xFF) == 0x00
+                                ) {
+                                    // Genuine device challenge (differs from our host challenge): answer it and wait for step 1 / PASS
+                                    val resp = JieliRcspProtocol.encryptedChallenge(item.raw)
+                                    if (resp != null && item.raw.drop(1).any { it.toInt() != 0 }) {
+                                        jieliLastAuthResp = resp
+                                        sentChunks.add(resp)
+                                        out.write(resp)
+                                        out.flush()
+                                        deferredItems.add(item)
+                                    }
+                                    continue
+                                }
+                                deferredItems.add(item)
+                                gotJieli = true
+                            }
+                            if (gotJieli) break
                         }
-                        delay(70)
                     }
-                    gotJieli
-                } catch (_: Throwable) {
-                    false
+                    delay(70)
                 }
-                if (!confirmed) {
-                    try { sock.close() } catch (_: Exception) {}
-                    continue
+
+                if (gotJieli) {
+                    bluetoothSocket = sock
+                    socketInputStream = inp
+                    socketOutputStream = out
+                    if (silentProbe) {
+                        promotedReplicaFamily = BudsProtocol.ProtocolFamily.JIELI_RCSP
+                    }
+                    activeTransport = ActiveTransport.RFCOMM_SPP
+                    _connectionState.value = BleConnectionState.CONNECTED
+                    log(
+                        if (silentProbe) "✓ Auto-detected JieLi RCSP replica via $label!"
+                        else "✓ SPP connected & verified JieLi RCSP via $label!"
+                    )
+                    for (item in deferredItems) {
+                        if (item is JieliRcspProtocol.StreamItem.AuthMsg && (item.raw[0].toInt() and 0xFF) == 0x00) {
+                            // Already replied during probe above; avoid sending duplicate 0x01
+                            continue
+                        }
+                        handleIncomingJieliItem(item)
+                    }
+                } else if (sawEcho) {
+                    log("JieLi probe [$label]: SPP loopback/echo detected (not RCSP)")
+                } else {
+                    log("JieLi probe [$label]: no RCSP response")
                 }
-                startSocketReader(gen)
-                if (jieliAuthDone) {
-                    requestJieliFullState()
-                }
-                startPolling(gen)
-                return true
-            } else {
-                bluetoothSocket = sock
-                socketInputStream = sock.inputStream
-                socketOutputStream = sock.outputStream
-                activeTransport = ActiveTransport.RFCOMM_SPP
-                _connectionState.value = BleConnectionState.CONNECTED
-                log("✓ SPP connected successfully via $label!")
-                startSocketReader(gen)
-                finishConnectionReady(gen)
-                return true
+                gotJieli
+            } catch (_: Throwable) {
+                false
             }
+            if (!confirmed) {
+                try { sock.close() } catch (_: Exception) {}
+                continue
+            }
+            startSocketReader(gen)
+            if (silentProbe) {
+                if (jieliAuthDone) requestJieliFullState()
+            } else {
+                _budsState.value = _budsState.value.copy(
+                    isLikelyReplica = true,
+                    isPassiveBeaconMode = false,
+                    activeReplicaAnc = true,
+                    activeReplicaGameMode = true,
+                    activeReplicaEq = true,
+                    activeReplicaCustomEq = true,
+                    activeReplicaProtocolName = "JieLi RCSP"
+                )
+                requestJieliFullState()
+            }
+            startPolling(gen)
+            return true
         }
         return false
     }
@@ -576,12 +688,61 @@ class BudsConnectionManager(private val context: Context) {
             try { sock.close() } catch (_: Exception) {}
             return false
         }
-        bluetoothSocket = sock
-        socketInputStream = sock.inputStream
-        socketOutputStream = sock.outputStream
-        promotedReplicaFamily = BudsProtocol.ProtocolFamily.AIROHA_RACE
-        activeTransport = ActiveTransport.RFCOMM_SPP
-        log("✓ Auto-detected Airoha RACE replica via SPP!")
+        val confirmed = try {
+            val out = sock.outputStream
+            val inp = sock.inputStream
+            val reqSdk = AirohaRaceProtocol.buildSdkVersionReq()
+            val reqBat = AirohaRaceProtocol.buildBatteryReq(false)
+            out.write(reqSdk)
+            out.flush()
+            delay(100)
+            out.write(reqBat)
+            out.flush()
+
+            val probeDeadline = System.currentTimeMillis() + 1_000L
+            val buf = ByteArray(256)
+            var acc = ByteArray(0)
+            var gotRace = false
+            while (System.currentTimeMillis() < probeDeadline && gen == sessionGen.get()) {
+                val avail = try { inp.available() } catch (_: Exception) { 0 }
+                if (avail > 0) {
+                    val n = inp.read(buf, 0, minOf(avail, buf.size))
+                    if (n > 0) {
+                        val slice = buf.copyOfRange(0, n)
+                        if (slice.contentEquals(reqSdk) || slice.contentEquals(reqBat)) {
+                            delay(60)
+                            continue
+                        }
+                        acc += slice
+                        val (pkts, rem) = AirohaRaceProtocol.parsePacketsFromStreamBuffer(acc)
+                        acc = rem
+                        val validPkts = pkts.filter {
+                            it.type == AirohaRaceProtocol.TYPE_RSP.toInt() ||
+                                it.type == AirohaRaceProtocol.TYPE_IND.toInt()
+                        }
+                        if (validPkts.isNotEmpty()) {
+                            gotRace = true
+                            bluetoothSocket = sock
+                            socketInputStream = inp
+                            socketOutputStream = out
+                            promotedReplicaFamily = BudsProtocol.ProtocolFamily.AIROHA_RACE
+                            activeTransport = ActiveTransport.RFCOMM_SPP
+                            log("✓ Auto-detected Airoha RACE replica via SPP!")
+                            for (pkt in validPkts) handleIncomingAirohaPacket(pkt)
+                            break
+                        }
+                    }
+                }
+                delay(70)
+            }
+            gotRace
+        } catch (_: Throwable) {
+            false
+        }
+        if (!confirmed) {
+            try { sock.close() } catch (_: Exception) {}
+            return false
+        }
         startSocketReader(gen)
         finishConnectionReady(gen)
         return true
@@ -603,14 +764,16 @@ class BudsConnectionManager(private val context: Context) {
         }
 
         if (silentProbe) {
-            // Verify the peer actually speaks Huilian C0 before promoting (avoids false positives on standard SPP)
+            // Verify the peer actually speaks Huilian C0 before promoting (avoids false positives on standard SPP / echo)
             val confirmed = try {
                 val out = sock.outputStream
                 val inp = sock.inputStream
-                out.write(HuilianProtocol.buildModelReq())
+                val reqModel = HuilianProtocol.buildModelReq()
+                val reqBat = HuilianProtocol.buildBatteryReq()
+                out.write(reqModel)
                 out.flush()
                 delay(120)
-                out.write(HuilianProtocol.buildBatteryReq())
+                out.write(reqBat)
                 out.flush()
                 val probeDeadline = System.currentTimeMillis() + 1_100L
                 val buf = ByteArray(128)
@@ -621,10 +784,21 @@ class BudsConnectionManager(private val context: Context) {
                         val n = inp.read(buf, 0, minOf(avail, buf.size))
                         if (n > 0) {
                             val slice = buf.copyOfRange(0, n)
+                            if (slice.contentEquals(reqModel) || slice.contentEquals(reqBat)) {
+                                delay(60)
+                                continue
+                            }
                             val (pkts, _) = HuilianProtocol.parsePacketsFromStreamBuffer(slice)
-                            if (pkts.isNotEmpty()) {
+                            val validPkts = pkts.filter {
+                                it.payload.isNotEmpty() && (
+                                    it.cmd == HuilianProtocol.CMD_MODEL_CODE ||
+                                        it.cmd == HuilianProtocol.CMD_MODEL_STR ||
+                                        it.cmd == HuilianProtocol.CMD_BATTERY
+                                    )
+                            }
+                            if (validPkts.isNotEmpty()) {
                                 gotC0 = true
-                                for (pkt in pkts) handleIncomingHuilianPacket(pkt)
+                                for (pkt in validPkts) handleIncomingHuilianPacket(pkt)
                                 break
                             }
                         }
@@ -723,22 +897,39 @@ class BudsConnectionManager(private val context: Context) {
                 val rssi = result.rssi
                 val exactMacMatch = !addr.isNullOrBlank() && addr.equals(activeDeviceAddress, ignoreCase = true)
 
-                // Check clone secondary/pairing frame (07 0F 00 <model> <6B MAC>) — confirms replica without corrupting battery
-                val cloneMacModel = AirPodsBeaconProtocol.parseCloneMacFrame(mfg, activeDeviceAddress)
-                if (cloneMacModel != null) {
+                // Check clone secondary/pairing frame (07 0F 00 <model> <6B MAC> ...) — confirms replica & extracts live 1% triplet when present
+                val cloneMac = AirPodsBeaconProtocol.parseCloneMacBeacon(mfg, activeDeviceAddress)
+                if (cloneMac != null) {
                     if (exactMacMatch) airPodsMatchedExactMac = true
                     val cur = _budsState.value
+                    val inActiveReplica = promotedReplicaFamily != null || activeModel.isAirohaReplica || activeModel.isHuilianReplica || activeModel.isJieliReplica
                     if (!cur.isLikelyReplica || cur.beaconModelName == null) {
-                        log("RX AirPods Replica BLE MAC frame [$cloneMacModel, addr=$addr, rssi=$rssi]")
+                        log("RX AirPods Replica BLE MAC frame [${cloneMac.modelName}, addr=$addr, rssi=$rssi]")
                     }
-                    _budsState.value = cur.copy(
-                        beaconModelName = cur.beaconModelName ?: cloneMacModel,
-                        isLikelyReplica = true
-                    )
+                    if (cloneMac.hasBatteryTriplet) {
+                        airPodsUseByte12Triplet = true
+                        val lBat = cloneMac.leftBattery ?: cur.leftBattery
+                        val rBat = cloneMac.rightBattery ?: cur.rightBattery
+                        val cBat = cloneMac.caseBattery?.takeIf { it.level in 0..100 } ?: cur.caseBattery
+                        val lidIsOpen = (cloneMac.caseBattery?.level ?: -1) in 0..100
+                        _budsState.value = cur.copy(
+                            leftBattery = if (inActiveReplica && cur.leftBattery.level in 0..100) cur.leftBattery else lBat,
+                            rightBattery = if (inActiveReplica && cur.rightBattery.level in 0..100) cur.rightBattery else rBat,
+                            caseBattery = cBat,
+                            caseLidOpen = lidIsOpen,
+                            beaconModelName = cur.beaconModelName ?: cloneMac.modelName,
+                            isLikelyReplica = true
+                        )
+                    } else {
+                        _budsState.value = cur.copy(
+                            beaconModelName = cur.beaconModelName ?: cloneMac.modelName,
+                            isLikelyReplica = true
+                        )
+                    }
                     return
                 }
 
-                val tel = AirPodsBeaconProtocol.parseManufacturerData(mfg, exactMacMatch = exactMacMatch) ?: return
+                val parsedTel = AirPodsBeaconProtocol.parseManufacturerData(mfg, exactMacMatch = exactMacMatch) ?: return
 
                 // Reject distant neighbor AirPods beacons (e.g. -95 dBm in another room) unless MAC matches active headset
                 if (!exactMacMatch && (airPodsMatchedExactMac || rssi < -85)) {
@@ -754,6 +945,49 @@ class BudsConnectionManager(private val context: Context) {
                     }
                     airPodsBestAddr = addr
                     if (rssi > airPodsBestRssi) airPodsBestRssi = rssi
+                }
+
+                // Detect JieLi/Bluetrum clones that keep static nibbles in bytes 5..8 & static tail in 15..26,
+                // while publishing live 1%-precision [L, R, Case] battery bytes in 12..14.
+                val triplet12 = if (exactMacMatch && mfg.size >= 27) {
+                    val header4 = mfg.copyOfRange(5, 9)
+                    val triplet3 = mfg.copyOfRange(12, 15)
+                    val tail12 = mfg.copyOfRange(15, 27)
+                    val decoded = AirPodsBeaconProtocol.parseBatteryTripletAt(mfg, 12)
+                    if (decoded != null) {
+                        if (AirPodsBeaconProtocol.isStaticCloneTemplate071901(mfg)) {
+                            airPodsUseByte12Triplet = true
+                        } else if (airPodsLastTail12 != null && tail12.contentEquals(airPodsLastTail12)) {
+                            val tripletChanged = airPodsLastTriplet3 != null && !triplet3.contentEquals(airPodsLastTriplet3)
+                            val headerFrozen = airPodsLastHeader4 != null && header4.contentEquals(airPodsLastHeader4)
+                            if (tripletChanged || headerFrozen) {
+                                airPodsUseByte12Triplet = true
+                            }
+                        }
+                    }
+                    airPodsLastHeader4 = header4
+                    airPodsLastTriplet3 = triplet3
+                    airPodsLastTail12 = tail12
+                    if (airPodsUseByte12Triplet) decoded else null
+                } else if (airPodsUseByte12Triplet && airPodsMatchedExactMac) {
+                    AirPodsBeaconProtocol.parseBatteryTripletAt(mfg, 12)
+                } else {
+                    null
+                }
+
+                val tel = if (triplet12 != null) {
+                    val (lBat, rBat, cBat) = triplet12
+                    parsedTel.copy(
+                        leftLevel = lBat.level,
+                        leftCharging = lBat.isCharging,
+                        rightLevel = rBat.level,
+                        rightCharging = rBat.isCharging,
+                        caseLevel = cBat.level,
+                        caseCharging = cBat.isCharging,
+                        lidOpen = cBat.level in 0..100
+                    )
+                } else {
+                    parsedTel
                 }
 
                 activeDeviceAddress?.let { mac ->
@@ -1171,9 +1405,17 @@ class BudsConnectionManager(private val context: Context) {
         isReplicaGattProbe = false
         replicaProbeJob?.cancel()
         replicaProbeJob = null
+        airPodsMatchedExactMac = false
+        airPodsLastHeader4 = null
+        airPodsLastTail12 = null
+        airPodsLastTriplet3 = null
+        airPodsUseByte12Triplet = false
         jieliSeq = 1
         jieliAuthDone = false
+        jieliStep1Verified = false
+        jieliSentPass = false
         jieliHostChallenge = null
+        jieliLastAuthResp = null
         jieliVoiceDetails.clear()
         jieliDynamicEq = true
         stopAirPodsBeaconScan()
@@ -4916,24 +5158,32 @@ class BudsConnectionManager(private val context: Context) {
                 val raw = item.raw
                 when (raw[0].toInt() and 0xFF) {
                     0x01 -> {
+                        if (jieliLastAuthResp != null && raw.contentEquals(jieliLastAuthResp)) {
+                            return
+                        }
                         val expected = jieliHostChallenge?.let { JieliRcspProtocol.encryptedChallenge(it) }
+                        jieliStep1Verified = true
                         if (expected != null && raw.contentEquals(expected)) {
                             log("✓ JieLi Auth step 1 verified! Sending PASS...")
-                            sendRawBytes(JieliRcspProtocol.AUTH_PASS)
                         } else {
                             log("JieLi Auth: device challenge response mismatch (non-default key?), still sending PASS...")
-                            sendRawBytes(JieliRcspProtocol.AUTH_PASS)
                         }
+                        jieliSentPass = true
+                        sendRawBytes(JieliRcspProtocol.AUTH_PASS)
                     }
                     0x00 -> {
+                        if (jieliHostChallenge != null && raw.contentEquals(jieliHostChallenge)) {
+                            return
+                        }
                         val resp = JieliRcspProtocol.encryptedChallenge(raw)
                         if (resp != null) {
+                            jieliLastAuthResp = resp
                             log("✓ JieLi Auth step 2: answering device challenge...")
                             sendRawBytes(resp)
                         }
                     }
                     0x02 -> {
-                        if (raw.contentEquals(JieliRcspProtocol.AUTH_PASS)) {
+                        if (raw.contentEquals(JieliRcspProtocol.AUTH_PASS) && (!jieliSentPass || jieliStep1Verified)) {
                             jieliAuthDone = true
                             log("✓ JieLi RCSP mutual authentication passed!")
                             _budsState.value = _budsState.value.copy(
@@ -4951,6 +5201,12 @@ class BudsConnectionManager(private val context: Context) {
                 }
             }
             is JieliRcspProtocol.StreamItem.Rcsp -> {
+                if (item.packet.isCommand &&
+                    item.packet.opcode != JieliRcspProtocol.OP_ADV_DEVICE_NOTIFY &&
+                    item.packet.opcode != JieliRcspProtocol.OP_SYS_INFO_AUTO_UPDATE
+                ) {
+                    return
+                }
                 handleIncomingJieliPacket(item.packet)
             }
         }

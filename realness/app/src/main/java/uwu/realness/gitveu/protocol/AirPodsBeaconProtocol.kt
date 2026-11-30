@@ -121,13 +121,23 @@ object AirPodsBeaconProtocol {
         )
     }
 
+    data class CloneMacBeacon(
+        val modelName: String,
+        val leftBattery: BatteryInfo? = null,
+        val rightBattery: BatteryInfo? = null,
+        val caseBattery: BatteryInfo? = null
+    ) {
+        val hasBatteryTriplet: Boolean
+            get() = leftBattery != null || rightBattery != null || caseBattery != null
+    }
+
     /**
      * Detects Chinese AirPods clone secondary frames (`07 0F 00 <model2B> <6-byte BR/EDR MAC>...`),
      * e.g. JieLi/Bluetrum clones broadcasting their own public MAC inside Apple 0x004C manufacturer data.
-     * Returns the spoofed model name when matched (so the caller can flag `isLikelyReplica` without
-     * misinterpreting the MAC bytes as battery telemetry).
+     * When bytes 12..14 carry a valid 1%-precision `[L, R, Case]` battery triplet (with 0x80 charging bit
+     * and 0xFF offline marker), extracts those live battery levels as well.
      */
-    fun parseCloneMacFrame(data: ByteArray?, activeBtMac: String?): String? {
+    fun parseCloneMacBeacon(data: ByteArray?, activeBtMac: String?): CloneMacBeacon? {
         if (data == null || data.size < 11) return null
         if (data[0] != PROXIMITY_TYPE || (data[2].toInt() and 0xFF) != 0x00) return null
         val modelCode = ((data[3].toInt() and 0xFF) shl 8) or (data[4].toInt() and 0xFF)
@@ -137,7 +147,57 @@ object AirPodsBeaconProtocol {
             val reverseMatch = (0 until 6).all { data[5 + it] == macBytes[5 - it] }
             if (!forwardMatch && !reverseMatch) return null
         }
-        return resolveModel(modelCode)?.first ?: "AirPods Replica (0x%04X)".format(modelCode)
+        val modelName = resolveModel(modelCode)?.first ?: "AirPods Replica (0x%04X)".format(modelCode)
+        val triplet = parseBatteryTripletAt(data, 12)
+        return CloneMacBeacon(
+            modelName = modelName,
+            leftBattery = triplet?.first,
+            rightBattery = triplet?.second,
+            caseBattery = triplet?.third
+        )
+    }
+
+    fun parseCloneMacFrame(data: ByteArray?, activeBtMac: String?): String? =
+        parseCloneMacBeacon(data, activeBtMac)?.modelName
+
+    /**
+     * Parses a 3-byte `[Left, Right, Case]` 1%-precision battery triplet where each byte is either
+     * `0xFF` (offline/unavailable -> level -1) or `(level 0..100) | (charging ? 0x80 : 0)`.
+     */
+    fun parseBatteryTripletAt(data: ByteArray?, offset: Int = 12): Triple<BatteryInfo, BatteryInfo, BatteryInfo>? {
+        if (data == null || offset < 0 || offset + 3 > data.size) return null
+        fun decodeByte(b: Byte, role: ComponentRole): BatteryInfo? {
+            val raw = b.toInt() and 0xFF
+            if (raw == 0xFF) return BatteryInfo(role, -1, false)
+            val pct = raw and 0x7F
+            if (pct > 100) return null
+            val chg = (raw and 0x80) != 0
+            return BatteryInfo(role, pct, chg)
+        }
+        val left = decodeByte(data[offset], ComponentRole.LEFT_EAR) ?: return null
+        val right = decodeByte(data[offset + 1], ComponentRole.RIGHT_EAR) ?: return null
+        val caseBat = decodeByte(data[offset + 2], ComponentRole.CASE) ?: return null
+        val anyOnline = left.level in 0..100 || right.level in 0..100 || caseBat.level in 0..100
+        val allZero = left.level == 0 && right.level == 0 && caseBat.level == 0
+        if (!anyOnline || allZero) return null
+        return Triple(left, right, caseBat)
+    }
+
+    /**
+     * Checks for the known JieLi AirPods Pro 2 clone template (`07 19 01 ... 75 AA B1 31 00 04 8E`)
+     * where bytes 5..8 are frozen dummy nibbles and bytes 12..14 carry live `[L, R, Case]` telemetry.
+     */
+    fun isStaticCloneTemplate071901(data: ByteArray?): Boolean {
+        if (data == null || data.size < 27) return false
+        return (data[0] == PROXIMITY_TYPE) &&
+            ((data[2].toInt() and 0xFF) == 0x01) &&
+            ((data[5].toInt() and 0xFF) == 0x75) &&
+            ((data[6].toInt() and 0xFF) == 0xAA) &&
+            ((data[7].toInt() and 0xFF) == 0xB1) &&
+            ((data[8].toInt() and 0xFF) == 0x31) &&
+            ((data[9].toInt() and 0xFF) == 0x00) &&
+            ((data[10].toInt() and 0xFF) == 0x04) &&
+            ((data[11].toInt() and 0xFF) == 0x8E)
     }
 
     private fun decodeBatteryNibble(nibble: Int): Int {
@@ -157,6 +217,7 @@ object AirPodsBeaconProtocol {
         0x0E20 -> "AirPods Pro" to false
         0x1420 -> "AirPods Pro 2" to false
         0x2420 -> "AirPods Pro 2 (USB-C)" to false
+        0x2720 -> "AirPods Pro 3" to false
         0x0A20 -> "AirPods Max" to true
         0x1F20 -> "AirPods Max (USB-C)" to true
         0x0B20 -> "Powerbeats Pro" to false
