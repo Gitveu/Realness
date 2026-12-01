@@ -128,6 +128,7 @@ class BudsConnectionManager(private val context: Context) {
     private var airPodsBestRssi: Int = Int.MIN_VALUE
     private var airPodsBestAddr: String? = null
     private var airPodsMatchedExactMac: Boolean = false
+    private var airPodsBleConnectable: Boolean? = null
     private var airPodsLastHeader4: ByteArray? = null
     private var airPodsLastTail12: ByteArray? = null
     private var airPodsLastTriplet3: ByteArray? = null
@@ -383,6 +384,7 @@ class BudsConnectionManager(private val context: Context) {
         airPodsBestRssi = Int.MIN_VALUE
         airPodsBestAddr = null
         airPodsMatchedExactMac = false
+        airPodsBleConnectable = null
         airPodsLastHeader4 = null
         airPodsLastTail12 = null
         airPodsLastTriplet3 = null
@@ -394,7 +396,9 @@ class BudsConnectionManager(private val context: Context) {
         val cachedUuids = try { device.uuids?.map { it.uuid } ?: emptyList() } catch (_: Throwable) { emptyList() }
         val hasJieliVendorSpp = cachedUuids.any { it == BluetoothConfig.JIELI_VENDOR_SPP_UUID }
         val hasStandardSpp = cachedUuids.any { it == BluetoothConfig.STANDARD_SPP_UUID }
+        val hasAirohaSpp = cachedUuids.any { it == BluetoothConfig.AIROHA_RACE_SPP_UUID }
         val sdpIndicatesReplica = hasJieliVendorSpp || hasStandardSpp
+        airPodsBleConnectable = null
 
         val cachedBeacon = lastAirPodsBeaconByMac[device.address]?.let { (ts, tel) ->
             if (System.currentTimeMillis() - ts <= 10 * 60_000L) tel else null
@@ -429,7 +433,14 @@ class BudsConnectionManager(private val context: Context) {
         // For any connected AirPods*, silently probe JieLi RCSP -> Airoha RACE (GATT/SPP) -> Huilian StarFun (C0)
         // so clones with standard "AirPods (...)" names auto-unlock ANC/Game Mode without manual picker!
         if (runAutoProbe && (activeModel.brand == BudsProtocol.Brand.APPLE || activeModel.brand == BudsProtocol.Brand.AIRPODS_CLONE)) {
-            startSilentReplicaAutoProbe(device, gen, hasJieliVendorSpp, hasStandardSpp)
+            startSilentReplicaAutoProbe(
+                device = device,
+                gen = gen,
+                hasJieliVendorSpp = hasJieliVendorSpp,
+                hasStandardSpp = hasStandardSpp,
+                hasAirohaSpp = hasAirohaSpp,
+                hasCachedSdpUuids = cachedUuids.isNotEmpty()
+            )
         }
     }
 
@@ -437,7 +448,9 @@ class BudsConnectionManager(private val context: Context) {
         device: BluetoothDevice,
         gen: Int,
         hasJieliVendorSpp: Boolean = false,
-        hasStandardSpp: Boolean = false
+        hasStandardSpp: Boolean = false,
+        hasAirohaSpp: Boolean = false,
+        hasCachedSdpUuids: Boolean = false
     ) {
         replicaProbeJob?.cancel()
         replicaProbeJob = scope.launch {
@@ -447,46 +460,56 @@ class BudsConnectionManager(private val context: Context) {
             // Step 1: If SDP exposes JieLi Vendor SPP (FE010000) or Standard SPP, silently probe JieLi RCSP first!
             if (hasJieliVendorSpp || hasStandardSpp) {
                 log("AirPods auto-probe: checking JieLi RCSP (JL_SPP)...")
-                if (tryConnectJieliSpp(device, gen, silentProbe = true)) return@launch
+                val jieliUuids = buildList {
+                    if (hasJieliVendorSpp || !hasCachedSdpUuids) add(BluetoothConfig.JIELI_VENDOR_SPP_UUID)
+                    if (hasStandardSpp || !hasCachedSdpUuids) add(BluetoothConfig.STANDARD_SPP_UUID)
+                }
+                if (tryConnectJieliSpp(device, gen, silentProbe = true, candidateUuids = jieliUuids)) return@launch
                 if (gen != sessionGen.get() || promotedReplicaFamily != null) return@launch
             }
 
-            // Step 2: Probe BLE GATT for Airoha RACE (AIROHA_SERVICE) or JieLi RCSP (0xAE00)
-            log("AirPods auto-probe: checking Airoha RACE / JieLi GATT...")
-            isReplicaGattProbe = true
-            try {
-                bluetoothGatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-                } else {
-                    device.connectGatt(context, false, gattCallback)
+            // Step 2: Probe BLE GATT for Airoha RACE (AIROHA_SERVICE) or JieLi RCSP (0xAE00) unless BLE beacon is ADV_NONCONN_IND
+            if (airPodsBleConnectable != false) {
+                log("AirPods auto-probe: checking Airoha RACE / JieLi GATT...")
+                isReplicaGattProbe = true
+                try {
+                    bluetoothGatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+                    } else {
+                        device.connectGatt(context, false, gattCallback)
+                    }
+                } catch (_: Throwable) {
+                    isReplicaGattProbe = false
                 }
-            } catch (_: Throwable) {
-                isReplicaGattProbe = false
-            }
 
-            val deadline = System.currentTimeMillis() + 3_200L
-            while (System.currentTimeMillis() < deadline &&
-                gen == sessionGen.get() &&
-                isReplicaGattProbe &&
-                promotedReplicaFamily == null
-            ) {
-                delay(120)
-            }
-            if (gen != sessionGen.get() || promotedReplicaFamily != null) return@launch
-
-            if (isReplicaGattProbe) {
-                isReplicaGattProbe = false
-                bluetoothGatt?.let { g ->
-                    try { g.disconnect(); g.close() } catch (_: Exception) {}
+                val deadline = System.currentTimeMillis() + 3_200L
+                while (System.currentTimeMillis() < deadline &&
+                    gen == sessionGen.get() &&
+                    isReplicaGattProbe &&
+                    promotedReplicaFamily == null
+                ) {
+                    delay(120)
                 }
-                bluetoothGatt = null
+                if (gen != sessionGen.get() || promotedReplicaFamily != null) return@launch
+
+                if (isReplicaGattProbe) {
+                    isReplicaGattProbe = false
+                    bluetoothGatt?.let { g ->
+                        try { g.disconnect(); g.close() } catch (_: Exception) {}
+                    }
+                    bluetoothGatt = null
+                }
+            } else {
+                log("AirPods auto-probe: BLE beacon is non-connectable -> skipping GATT probe")
             }
 
             // Step 3: Silently probe Airoha RACE SPP -> Huilian StarFun C0 (RFCOMM ch 3 / 0x1101)
-            log("AirPods auto-probe: checking Airoha SPP & Huilian StarFun (C0)...")
-            if (tryProbeAirohaSppSilent(device, gen)) return@launch
+            if (!hasCachedSdpUuids || hasAirohaSpp || hasStandardSpp) {
+                log("AirPods auto-probe: checking Airoha SPP & Huilian StarFun (C0)...")
+            }
+            if ((!hasCachedSdpUuids || hasAirohaSpp) && tryProbeAirohaSppSilent(device, gen)) return@launch
             if (gen != sessionGen.get() || promotedReplicaFamily != null) return@launch
-            if (tryConnectHuilianSpp(device, gen, silentProbe = true)) return@launch
+            if ((!hasCachedSdpUuids || hasStandardSpp) && tryConnectHuilianSpp(device, gen, silentProbe = true)) return@launch
             if (gen == sessionGen.get() && promotedReplicaFamily == null) {
                 log("AirPods auto-probe finished: no active RCSP/RACE/Huilian channel -> staying in BLE beacon + HFP mode")
             }
@@ -538,9 +561,9 @@ class BudsConnectionManager(private val context: Context) {
     private suspend fun tryConnectJieliSpp(
         device: BluetoothDevice,
         gen: Int,
-        silentProbe: Boolean
+        silentProbe: Boolean,
+        candidateUuids: List<UUID> = BluetoothConfig.JIELI_SPP_UUIDS
     ): Boolean {
-        val candidateUuids = BluetoothConfig.JIELI_SPP_UUIDS
         for (uuid in candidateUuids) {
             if (gen != sessionGen.get()) return false
             val label = if (uuid == BluetoothConfig.JIELI_VENDOR_SPP_UUID) "JieLi Vendor SPP (FE010000)" else "Standard SPP (JL_SPP)"
@@ -896,13 +919,17 @@ class BudsConnectionManager(private val context: Context) {
                 val addr = result.device?.address
                 val rssi = result.rssi
                 val exactMacMatch = !addr.isNullOrBlank() && addr.equals(activeDeviceAddress, ignoreCase = true)
+                if (exactMacMatch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    airPodsBleConnectable = result.isConnectable
+                }
 
                 // Check clone secondary/pairing frame (07 0F 00 <model> <6B MAC> ...) — confirms replica & extracts live 1% triplet when present
                 val cloneMac = AirPodsBeaconProtocol.parseCloneMacBeacon(mfg, activeDeviceAddress)
                 if (cloneMac != null) {
                     if (exactMacMatch) airPodsMatchedExactMac = true
                     val cur = _budsState.value
-                    val inActiveReplica = promotedReplicaFamily != null || activeModel.isAirohaReplica || activeModel.isHuilianReplica || activeModel.isJieliReplica
+                    val inActiveReplica = activeTransport != ActiveTransport.BLE_BEACON &&
+                        (promotedReplicaFamily != null || activeModel.isAirohaReplica || activeModel.isHuilianReplica || activeModel.isJieliReplica)
                     if (!cur.isLikelyReplica || cur.beaconModelName == null) {
                         log("RX AirPods Replica BLE MAC frame [${cloneMac.modelName}, addr=$addr, rssi=$rssi]")
                     }
@@ -1001,7 +1028,8 @@ class BudsConnectionManager(private val context: Context) {
                     log("RX AirPods BLE Beacon [${tel.modelName}, L=${tel.leftLevel}%, R=${tel.rightLevel}%, C=${tel.caseLevel}%, lid=${if (tel.lidOpen) "open" else "closed"}, rssi=$rssi, replica=${tel.isLikelyReplica}]")
                 }
 
-                val inActiveReplica = promotedReplicaFamily != null || activeModel.isAirohaReplica || activeModel.isHuilianReplica || activeModel.isJieliReplica
+                val inActiveReplica = activeTransport != ActiveTransport.BLE_BEACON &&
+                    (promotedReplicaFamily != null || activeModel.isAirohaReplica || activeModel.isHuilianReplica || activeModel.isJieliReplica)
                 _budsState.value = cur.copy(
                     leftBattery = if (inActiveReplica && cur.leftBattery.level in 0..100) cur.leftBattery else BudsProtocol.BatteryInfo(ComponentRole.LEFT_EAR, tel.leftLevel, tel.leftCharging),
                     rightBattery = if (inActiveReplica && cur.rightBattery.level in 0..100) cur.rightBattery else BudsProtocol.BatteryInfo(ComponentRole.RIGHT_EAR, tel.rightLevel, tel.rightCharging),
@@ -1406,6 +1434,7 @@ class BudsConnectionManager(private val context: Context) {
         replicaProbeJob?.cancel()
         replicaProbeJob = null
         airPodsMatchedExactMac = false
+        airPodsBleConnectable = null
         airPodsLastHeader4 = null
         airPodsLastTail12 = null
         airPodsLastTriplet3 = null
@@ -1684,7 +1713,10 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.JABRA_SPP -> sendRawBytes(JabraProtocol.buildBatteryReq())
             BudsProtocol.ProtocolFamily.JBL_GATT -> sendRawBytes(JblProtocol.buildBatteryReq())
             BudsProtocol.ProtocolFamily.AIRPODS_BLE_BEACON -> {
-                activeBtDevice?.let { pollStandardBluetoothBattery(it) }
+                val cur = _budsState.value
+                if (cur.leftBattery.level < 0 && cur.rightBattery.level < 0) {
+                    activeBtDevice?.let { pollStandardBluetoothBattery(it) }
+                }
                 if (airPodsScanCallback == null) startAirPodsBeaconScan(sessionGen.get())
             }
             BudsProtocol.ProtocolFamily.EDIFIER_SPP -> sendRawBytes(EdifierProtocol.buildBatteryReq())
@@ -1710,7 +1742,10 @@ class BudsConnectionManager(private val context: Context) {
             }
             BudsProtocol.ProtocolFamily.AIROHA_RACE -> {
                 if (activeTransport == ActiveTransport.BLE_BEACON) {
-                    activeBtDevice?.let { pollStandardBluetoothBattery(it) }
+                    val cur = _budsState.value
+                    if (cur.leftBattery.level < 0 && cur.rightBattery.level < 0) {
+                        activeBtDevice?.let { pollStandardBluetoothBattery(it) }
+                    }
                     if (airPodsScanCallback == null) startAirPodsBeaconScan(sessionGen.get())
                 } else {
                     sendRawBytes(AirohaRaceProtocol.buildBatteryReq(isPartner = false))
@@ -1719,14 +1754,22 @@ class BudsConnectionManager(private val context: Context) {
             }
             BudsProtocol.ProtocolFamily.HUILIAN_SPP -> {
                 if (activeTransport == ActiveTransport.BLE_BEACON) {
-                    activeBtDevice?.let { pollStandardBluetoothBattery(it) }
+                    val cur = _budsState.value
+                    if (cur.leftBattery.level < 0 && cur.rightBattery.level < 0) {
+                        activeBtDevice?.let { pollStandardBluetoothBattery(it) }
+                    }
+                    if (airPodsScanCallback == null) startAirPodsBeaconScan(sessionGen.get())
                 } else {
                     sendRawBytes(HuilianProtocol.buildBatteryReq())
                 }
             }
             BudsProtocol.ProtocolFamily.JIELI_RCSP -> {
                 if (activeTransport == ActiveTransport.BLE_BEACON) {
-                    activeBtDevice?.let { pollStandardBluetoothBattery(it) }
+                    val cur = _budsState.value
+                    if (cur.leftBattery.level < 0 && cur.rightBattery.level < 0) {
+                        activeBtDevice?.let { pollStandardBluetoothBattery(it) }
+                    }
+                    if (airPodsScanCallback == null) startAirPodsBeaconScan(sessionGen.get())
                 } else {
                     sendRawBytes(JieliRcspProtocol.buildGetAdvInfo(nextJieliSeq()))
                 }
@@ -3293,16 +3336,28 @@ class BudsConnectionManager(private val context: Context) {
 
     private fun pollStandardBluetoothBattery(device: BluetoothDevice) {
         try {
+            val cur = _budsState.value
+            // Never overwrite live BLE beacon L/R/Case/charging with coarse single-percentage HFP
+            if (activeTransport == ActiveTransport.BLE_BEACON &&
+                (cur.leftBattery.level in 0..100 || cur.rightBattery.level in 0..100)
+            ) {
+                return
+            }
             val m = BluetoothDevice::class.java.getMethod("getBatteryLevel")
             val raw = m.invoke(device) as? Int ?: -1
             if (raw in 0..100) {
                 val hours = if (activeModel == BudsProtocol.BudsModel.LOGITECH_G435) (raw / 100f) * 18.0f else null
                 log("RX BT HFP Battery (${device.name}): $raw%")
+                val preservedCase = if (activeTransport == ActiveTransport.BLE_BEACON && cur.caseBattery.level in 0..100) {
+                    cur.caseBattery
+                } else {
+                    BudsProtocol.BatteryInfo(ComponentRole.CASE, -1, false)
+                }
                 updateBatteryState(
                     listOf(
                         BudsProtocol.BatteryInfo(ComponentRole.LEFT_EAR, raw, false),
                         BudsProtocol.BatteryInfo(ComponentRole.RIGHT_EAR, raw, false),
-                        BudsProtocol.BatteryInfo(ComponentRole.CASE, -1, false)
+                        preservedCase
                     ),
                     isSnapshot = true
                 )

@@ -554,6 +554,16 @@ class BudsViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
 
+            // Keep active link alive while A2DP is still negotiating right after ACTION_ACL_CONNECTED
+            val activeDev = bleManager.activeDevice
+            if (activeDev != null &&
+                bleManager.connectionState.value != BleConnectionState.DISCONNECTED &&
+                app.isBluetoothDeviceConnected(activeDev) &&
+                (isSupportedBuds(activeDev) || !BluetoothCodecHelper.isNonHeadsetDevice(activeDev))
+            ) {
+                return
+            }
+
             // No active A2DP device -> close stale link
             _activeCodec.value = null
             autoReconnectJob?.cancel()

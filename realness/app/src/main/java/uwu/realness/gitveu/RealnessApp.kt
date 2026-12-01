@@ -465,7 +465,9 @@ class RealnessApp : Application() {
         }
 
         delay(900)
-        bleManager.connect(device, model)
+        if (!bleManager.isConnectedOrConnectingTo(device.address, model)) {
+            bleManager.connect(device, model)
+        }
         waitForInitialTelemetry(timeoutMs = 5_000L)
         if (widgetsActive) {
             persistDeviceState(devName, device.address, model)

@@ -680,7 +680,7 @@ class ConnectionPopupManager(private val app: RealnessApp) {
 
         // Quick ANC row
         val supportsAnc = showAncControls() &&
-            activeModel.supportsAnc &&
+            (activeModel.supportsAnc || state.activeReplicaAnc) &&
             !activeModel.isGenericBluetooth &&
             !state.isStandardBluetoothFallback
 
