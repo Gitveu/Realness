@@ -579,7 +579,7 @@ private fun AutoEqCatalogDialog(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.close))
+                Text(stringResource(R.string.cancel))
             }
         },
         shape = RoundedCornerShape(28.dp),
