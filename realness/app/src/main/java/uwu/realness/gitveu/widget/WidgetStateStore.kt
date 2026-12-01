@@ -75,7 +75,10 @@ object WidgetStateStore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val isFallback = state.isStandardBluetoothFallback || model.isGenericBluetooth
         val singleBattery = model.isSingleBatteryHeadset || isFallback
-        val supportsAnc = if (isFallback) false else model.supportsAnc
+        val supportsAnc = when {
+            isFallback || state.isPassiveBeaconMode -> false
+            else -> model.supportsAnc || state.activeReplicaAnc
+        }
 
         val editor = prefs.edit()
             .putString(KEY_DEVICE_NAME, deviceName)

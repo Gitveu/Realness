@@ -33,6 +33,9 @@ object BluetoothConfig {
     val JIELI_GATT_WRITE: UUID = UUID.fromString("0000ae01-0000-1000-8000-00805f9b34fb")
     val JIELI_GATT_NOTIFY: UUID = UUID.fromString("0000ae02-0000-1000-8000-00805f9b34fb")
 
+    // Apple Accessory Protocol (AAP Server, BR/EDR L2CAP PSM 0x1001)
+    val APPLE_AAP_UUID: UUID = UUID.fromString("74EC2172-0BAD-4D01-8F77-997B2BE0722A")
+
     // Дополнительные вендорные UUID (BaseBRDevice.I / J)
     val ALT_VENDOR_SPP_UUID_1: UUID = UUID.fromString("db764ac8-4b08-7f25-aafe-59d03c27bae4")
     val ALT_VENDOR_SPP_UUID_2: UUID = UUID.fromString("db764ac8-4b08-7f25-aafe-59d03c27bae3")

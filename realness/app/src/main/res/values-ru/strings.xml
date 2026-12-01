@@ -303,7 +303,7 @@
 
     <!-- Active Bluetooth Codec & AirPods BLE Beacon -->
     <string name="codec_hires_badge">Hi-Res</string>
-    <string name="airpods_beacon_note">Пассивный режим BLE-маячка: заряд L/R/кейса и состояние крышки читаются из BLE-пакетов Apple без root.</string>
+    <string name="airpods_beacon_note">Пассивный режим BLE-маячка: заряд L/R/кейса и крышка читаются из BLE Apple. Пункты через Apple AAP (L2CAP 0x1001, нужен root/системный патч) скрыты.</string>
     <string name="airpods_airoha_active_note">Активный режим Airoha RACE: точный заряд, ANC/Прозрачность и игровой режим без FlyCC.</string>
     <string name="airpods_huilian_active_note">Активный режим Huilian StarFun: заряд, ANC/Прозрачность, EQ, автопауза и игровой режим без StarFun.</string>
     <string name="airpods_jieli_active_note">Активный режим JieLi RCSP: точный заряд, ANC/Прозрачность, 10-полосный EQ и игровой режим.</string>

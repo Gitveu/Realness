@@ -303,7 +303,7 @@
 
     <!-- Active Bluetooth Codec & AirPods BLE Beacon -->
     <string name="codec_hires_badge">Hi-Res</string>
-    <string name="airpods_beacon_note">Passive BLE beacon mode: L/R/Case battery and case lid state are read from Apple BLE broadcasts without root.</string>
+    <string name="airpods_beacon_note">Passive BLE beacon mode: L/R/Case battery and case lid state are read from Apple BLE broadcasts. Controls requiring Apple AAP (L2CAP 0x1001, root/system patch) are hidden.</string>
     <string name="airpods_airoha_active_note">Airoha RACE active mode: live battery, ANC/Transparency, and Game Mode without FlyCC.</string>
     <string name="airpods_huilian_active_note">Huilian StarFun active mode: live battery, ANC/Transparency, EQ, In-Ear detection, and Game Mode without StarFun.</string>
     <string name="airpods_jieli_active_note">JieLi RCSP active mode: live battery, ANC/Transparency, 10-band EQ, and Game Mode.</string>

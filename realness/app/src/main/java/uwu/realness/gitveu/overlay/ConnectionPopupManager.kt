@@ -682,7 +682,8 @@ class ConnectionPopupManager(private val app: RealnessApp) {
         val supportsAnc = showAncControls() &&
             (activeModel.supportsAnc || state.activeReplicaAnc) &&
             !activeModel.isGenericBluetooth &&
-            !state.isStandardBluetoothFallback
+            !state.isStandardBluetoothFallback &&
+            !state.isPassiveBeaconMode
 
         if (supportsAnc) {
             ancRow.visibility = View.VISIBLE

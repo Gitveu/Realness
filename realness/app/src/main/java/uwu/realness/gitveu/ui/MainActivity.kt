@@ -575,7 +575,7 @@ fun MainScreen(
                     }
                 }
 
-                if (!isStandardBtMode) {
+                if (!isStandardBtMode && !budsState.isPassiveBeaconMode) {
                 // Logitech G733 / G435 Controls (Sidetone, RGB lights, Auto power-off)
                 if (detectedModel.supportsSidetone || detectedModel.supportsRgbLights || detectedModel.supportsInactiveTime) {
                     SectionHeader(title = stringResource(R.string.section_logitech))

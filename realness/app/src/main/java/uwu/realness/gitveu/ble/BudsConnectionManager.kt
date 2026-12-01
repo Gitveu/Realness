@@ -397,6 +397,7 @@ class BudsConnectionManager(private val context: Context) {
         val hasJieliVendorSpp = cachedUuids.any { it == BluetoothConfig.JIELI_VENDOR_SPP_UUID }
         val hasStandardSpp = cachedUuids.any { it == BluetoothConfig.STANDARD_SPP_UUID }
         val hasAirohaSpp = cachedUuids.any { it == BluetoothConfig.AIROHA_RACE_SPP_UUID }
+        val hasAapServer = cachedUuids.any { it == BluetoothConfig.APPLE_AAP_UUID }
         val sdpIndicatesReplica = hasJieliVendorSpp || hasStandardSpp
         airPodsBleConnectable = null
 
@@ -423,6 +424,9 @@ class BudsConnectionManager(private val context: Context) {
             log("SDP fingerprint: JieLi Vendor SPP (FE010000) detected -> AirPods Replica!")
         } else if (hasStandardSpp) {
             log("SDP fingerprint: Standard SPP (0x1101) detected -> AirPods Replica!")
+        }
+        if (hasAapServer) {
+            log("SDP fingerprint: Apple AAP Server (BR/EDR L2CAP 0x1001; requires root/system Bluetooth L2CAP patch on Android)")
         }
         // Seed single-battery fallback from HFP until BLE proximity frame arrives
         if (cachedBeacon == null || (cachedBeacon.leftLevel < 0 && cachedBeacon.rightLevel < 0)) {
