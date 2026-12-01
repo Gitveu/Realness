@@ -77,6 +77,33 @@ object BluetoothConfig {
     val GAIA_BLE_WRITE: UUID = UUID.fromString("00001101-d102-11e1-9b23-00025b00a5a5")
     val GAIA_BLE_NOTIFY: UUID = UUID.fromString("00001102-d102-11e1-9b23-00025b00a5a5")
 
+    // Google Fast Pair Service UUID (0xFE2C)
+    val FAST_PAIR_SERVICE_UUID: UUID = UUID.fromString("0000fe2c-0000-1000-8000-00805f9b34fb")
+
+    // Marshall / Zound Industries BLE GATT (c0ffee-audio/marshall-protocol)
+    val MARSHALL_PRIMARY_SERVICE: UUID = UUID.fromString("fa302d24-d775-4343-b9ed-8cc68ace3284")
+    val MARSHALL_RENAME_CHAR: UUID = UUID.fromString("00000003-1337-1dea-feed-c0ffee70c0de")
+    val MARSHALL_ANC_CHAR: UUID = UUID.fromString("00000013-1337-1dea-feed-c0ffee70c0de")
+    val MARSHALL_EQ_CHAR: UUID = UUID.fromString("00000017-1337-1dea-feed-c0ffee70c0de")
+    val MARSHALL_WEAR_ACTION_CHAR: UUID = UUID.fromString("00000028-1337-1dea-feed-c0ffee70c0de")
+    val MARSHALL_SOUNDSTAGE_CHAR: UUID = UUID.fromString("00000033-1337-1dea-feed-c0ffee70c0de")
+    // Legacy Zound UUID fallback
+    val MARSHALL_RENAME_LEGACY_CHAR: UUID = UUID.fromString("0000aa04-0000-1000-8000-00805f9b34fb")
+    val MARSHALL_ANC_LEGACY_CHAR: UUID = UUID.fromString("0000aa20-0000-1000-8000-00805f9b34fb")
+    val MARSHALL_EQ_LEGACY_CHAR: UUID = UUID.fromString("0000aa25-0000-1000-8000-00805f9b34fb")
+    // Marshall Earbuds (Tymphany SDK) per-component battery characteristics
+    val MARSHALL_BAT_RIGHT_CHAR: UUID = UUID.fromString("7a573e5d-9330-4d9b-8660-63c33fc50001")
+    val MARSHALL_BAT_LEFT_CHAR: UUID = UUID.fromString("7a573e5d-9330-4d9b-8660-63c33fc50002")
+    val MARSHALL_BAT_CASE_CHAR: UUID = UUID.fromString("7a573e5d-9330-4d9b-8660-63c33fc50003")
+
+    // TOZO BLE GATT Service & Characteristics (GabriWar/tozo-control)
+    val TOZO_GATT_SERVICE: UUID = UUID.fromString("0000b610-0000-1000-8000-00805f9b34fb")
+    val TOZO_GATT_WRITE: UUID = UUID.fromString("0000b611-0000-1000-8000-00805f9b34fb")
+    val TOZO_GATT_NOTIFY: UUID = UUID.fromString("0000b612-0000-1000-8000-00805f9b34fb")
+    val TOZO_LEGACY_SERVICE: UUID = UUID.fromString("0000faa0-0000-1000-8000-00805f9b34fb")
+    val TOZO_LEGACY_WRITE: UUID = UUID.fromString("0000faa1-0000-1000-8000-00805f9b34fb")
+    val TOZO_LEGACY_NOTIFY: UUID = UUID.fromString("0000faa2-0000-1000-8000-00805f9b34fb")
+
     // Standard BLE Battery Service (used by Logitech G435 in Bluetooth mode)
     val BATTERY_SERVICE: UUID = UUID.fromString("0000180F-0000-1000-8000-00805F9B34FB")
     val BATTERY_LEVEL_CHAR: UUID = UUID.fromString("00002A19-0000-1000-8000-00805F9B34FB")

@@ -9,6 +9,7 @@ import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
+import android.os.ParcelUuid
 import android.os.PowerManager
 import android.util.Log
 import uwu.realness.gitveu.audio.FindBudsChannel
@@ -16,21 +17,26 @@ import uwu.realness.gitveu.protocol.AirPodsBeaconProtocol
 import uwu.realness.gitveu.protocol.AirohaRaceProtocol
 import uwu.realness.gitveu.protocol.BaseusProtocol
 import uwu.realness.gitveu.protocol.BoseProtocol
+import uwu.realness.gitveu.protocol.EarFunProtocol
 import uwu.realness.gitveu.protocol.EdifierProtocol
+import uwu.realness.gitveu.protocol.FastPairProtocol
 import uwu.realness.gitveu.protocol.GalaxyProtocol
 import uwu.realness.gitveu.protocol.HuilianProtocol
 import uwu.realness.gitveu.protocol.HuaweiProtocol
 import uwu.realness.gitveu.protocol.JabraProtocol
 import uwu.realness.gitveu.protocol.JblProtocol
 import uwu.realness.gitveu.protocol.JieliRcspProtocol
+import uwu.realness.gitveu.protocol.MarshallProtocol
 import uwu.realness.gitveu.protocol.MoondropProtocol
 import uwu.realness.gitveu.protocol.NothingProtocol
+import uwu.realness.gitveu.protocol.OneMoreProtocol
 import uwu.realness.gitveu.protocol.PixelBudsProtocol
 import uwu.realness.gitveu.protocol.QcyProtocol
 import uwu.realness.gitveu.protocol.SennheiserProtocol
 import uwu.realness.gitveu.protocol.SonyProtocol
 import uwu.realness.gitveu.protocol.SoundPeatsProtocol
 import uwu.realness.gitveu.protocol.SoundcoreProtocol
+import uwu.realness.gitveu.protocol.TozoProtocol
 import uwu.realness.gitveu.protocol.BudsProtocol
 import uwu.realness.gitveu.protocol.XiaomiProtocol
 import java.util.concurrent.atomic.AtomicInteger
@@ -148,6 +154,34 @@ class BudsConnectionManager(private val context: Context) {
     private val jieliVoiceDetails = mutableMapOf<Int, ByteArray>()
     private var jieliDynamicEq: Boolean = true
 
+    // Marshall / Zound BLE characteristics & Tymphany battery chars
+    private var marshallAncChar: BluetoothGattCharacteristic? = null
+    private var marshallEqChar: BluetoothGattCharacteristic? = null
+    private var marshallRenameChar: BluetoothGattCharacteristic? = null
+    private var marshallWearChar: BluetoothGattCharacteristic? = null
+    private var marshallBatLeftChar: BluetoothGattCharacteristic? = null
+    private var marshallBatRightChar: BluetoothGattCharacteristic? = null
+    private var marshallBatCaseChar: BluetoothGattCharacteristic? = null
+    private val marshallReadQueue = ArrayDeque<BluetoothGattCharacteristic>()
+    @Volatile private var marshallReadInFlight = false
+    private var dualModeBleTargetDevice: BluetoothDevice? = null
+
+    // 1MORE sequence counter
+    private var oneMoreSeq: Int = 1
+    private fun nextOneMoreSeq(): Int {
+        val s = oneMoreSeq
+        oneMoreSeq = (oneMoreSeq + 1) and 0xFFFF
+        return s
+    }
+
+    // Google Fast Pair (0xFE2C) passive battery telemetry & diagnostics snapshots
+    private var fastPairScanCallback: ScanCallback? = null
+    private var fastPairStopJob: Job? = null
+    private var lastFastPairLogMs: Long = 0L
+    private val diagnosticsSdpUuids = mutableListOf<String>()
+    private val diagnosticsGattDump = mutableListOf<String>()
+    private val capturedBleAdvs = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     private fun nextJieliSeq(): Int {
         val s = jieliSeq
         jieliSeq = if (jieliSeq >= 255) 1 else jieliSeq + 1
@@ -199,11 +233,22 @@ class BudsConnectionManager(private val context: Context) {
                 return
             }
             if (foreground) {
+                if (activeTransport == ActiveTransport.BT_BATTERY_ONLY) {
+                    startFastPairScan(gen)
+                }
                 scope.launch {
                     refreshBattery()
                     if (activeModel.supportsAnc && activeTransport != ActiveTransport.BT_BATTERY_ONLY) {
                         delay(60)
                         refreshAncState()
+                    }
+                }
+            } else if (activeTransport == ActiveTransport.BT_BATTERY_ONLY) {
+                fastPairStopJob?.cancel()
+                fastPairStopJob = scope.launch {
+                    delay(6_000L)
+                    if (!isForegroundMode && gen == sessionGen.get()) {
+                        stopFastPairScan()
                     }
                 }
             }
@@ -287,6 +332,7 @@ class BudsConnectionManager(private val context: Context) {
         activeModel = targetModel
         activeDeviceAddress = device.address
         activeBtDevice = device
+        captureSdpUuids(device)
         _connectionState.value = BleConnectionState.CONNECTING
         val name = device.name ?: "Headset"
         log("Starting connection to $name (${device.address}, model=$activeModel, proto=${activeModel.protocolFamily})...")
@@ -332,8 +378,10 @@ class BudsConnectionManager(private val context: Context) {
                 return@launch
             }
 
-            // BLE GATT-primary protocols (JBL, QCY, Baseus, Moondrop) with automatic fallback to HFP battery
-            if (activeModel.isJbl || activeModel.isQcy || activeModel.isBaseus || activeModel.isMoondrop) {
+            // BLE GATT-primary protocols (JBL, QCY, Baseus, Moondrop, Marshall, TOZO) with automatic fallback to HFP + Fast Pair
+            if (activeModel.isJbl || activeModel.isQcy || activeModel.isBaseus || activeModel.isMoondrop ||
+                activeModel.isMarshall || activeModel.isTozo
+            ) {
                 jblGattRetryAttempt = 0
                 baseusUseCrc = activeModel == BudsProtocol.BudsModel.BASEUS_BP1_ULTRA
                 log("Connecting ${activeModel.protocolFamily} via BLE GATT (TRANSPORT_LE)...")
@@ -1091,6 +1139,249 @@ class BudsConnectionManager(private val context: Context) {
         } catch (_: Throwable) {}
     }
 
+    private fun captureSdpUuids(device: BluetoothDevice) {
+        diagnosticsSdpUuids.clear()
+        try {
+            device.uuids?.forEach { p -> diagnosticsSdpUuids.add(p.uuid.toString()) }
+        } catch (_: Throwable) {}
+    }
+
+    /**
+     * Passively scans for Google Fast Pair (0xFE2C) Service Data battery beacons (L / R / Case)
+     * and captures nearby BLE ManufacturerData / ServiceData for diagnostic export.
+     */
+    private fun startFastPairScan(gen: Int) {
+        stopFastPairScan()
+        val scanner = bluetoothAdapter?.bluetoothLeScanner ?: return
+        val targetDevice = activeBtDevice
+        val targetMac = activeDeviceAddress
+        val targetName = try { targetDevice?.name?.trim() } catch (_: Throwable) { null }
+
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (gen != sessionGen.get()) return
+                val advDevice = result.device
+                val scanRec = result.scanRecord ?: return
+                val advAddr = advDevice?.address ?: ""
+                val advName = try {
+                    scanRec.deviceName ?: advDevice?.name
+                } catch (_: Throwable) {
+                    scanRec.deviceName
+                }
+
+                val macMatches = !targetMac.isNullOrBlank() && advAddr.equals(targetMac, ignoreCase = true)
+                val nameMatches = !targetName.isNullOrBlank() && !advName.isNullOrBlank() &&
+                    (advName.equals(targetName, ignoreCase = true) ||
+                        advName.contains(targetName, ignoreCase = true) ||
+                        targetName.contains(advName, ignoreCase = true))
+
+                // Record BLE advertisement payload for diagnostic reports when device matches or is close
+                if (macMatches || nameMatches || result.rssi >= -62) {
+                    val mfgSummary = buildString {
+                        val mfg = scanRec.manufacturerSpecificData
+                        if (mfg != null && mfg.size() > 0) {
+                            for (i in 0 until mfg.size()) {
+                                val companyId = mfg.keyAt(i)
+                                val data = mfg.valueAt(i)
+                                if (isNotEmpty()) append("; ")
+                                append("0x%04X=[%s]".format(companyId, data.joinToString(" ") { "%02X".format(it) }))
+                            }
+                        }
+                    }
+                    val svcSummary = scanRec.serviceData?.entries?.joinToString("; ") { (uuid, data) ->
+                        "${uuid.uuid.toString().substring(4, 8).uppercase()}=[${data.joinToString(" ") { "%02X".format(it) }}]"
+                    }.orEmpty()
+                    if (mfgSummary.isNotEmpty() || svcSummary.isNotEmpty()) {
+                        val key = "${advAddr.ifEmpty { "unknown" }} (${advName ?: "no-name"}, rssi=${result.rssi})"
+                        capturedBleAdvs[key] = listOfNotNull(
+                            mfgSummary.takeIf { it.isNotEmpty() }?.let { "Mfg: $it" },
+                            svcSummary.takeIf { it.isNotEmpty() }?.let { "Svc: $it" }
+                        ).joinToString(" | ")
+                        if (capturedBleAdvs.size > 16) {
+                            val firstKey = capturedBleAdvs.keys.firstOrNull()
+                            if (firstKey != null) capturedBleAdvs.remove(firstKey)
+                        }
+                    }
+                }
+
+                val fpBytes = scanRec.getServiceData(ParcelUuid(BluetoothConfig.FAST_PAIR_SERVICE_UUID))
+                    ?: return
+                // Fast Pair advertisements often use a rotating RPA without a local name, so accept close proximity as fallback
+                val accepted = macMatches || nameMatches || result.rssi >= -60
+                if (!accepted) return
+
+                val tel = FastPairProtocol.parseServiceData(fpBytes) ?: return
+                val batteries = tel.toBatteries()
+                if (batteries.isEmpty()) return
+
+                val cur = _budsState.value
+                // Do not clobber richer vendor protocol L/R readings unless Fast Pair adds missing components
+                val hasVendorLr = activeTransport != ActiveTransport.BT_BATTERY_ONLY &&
+                    !cur.fastPairActive &&
+                    cur.leftBattery.level in 0..100 &&
+                    cur.rightBattery.level in 0..100
+                val now = System.currentTimeMillis()
+                if (now - lastFastPairLogMs >= 5_000L ||
+                    cur.leftBattery.level != tel.leftLevel ||
+                    cur.rightBattery.level != tel.rightLevel ||
+                    cur.caseBattery.level != tel.caseLevel
+                ) {
+                    lastFastPairLogMs = now
+                    log("RX Fast Pair (0xFE2C) [L=${tel.leftLevel}%${if (tel.leftCharging) "⚡" else ""}, R=${tel.rightLevel}%${if (tel.rightCharging) "⚡" else ""}, C=${tel.caseLevel}%${if (tel.caseCharging) "⚡" else ""}, rssi=${result.rssi}]")
+                }
+
+                val nextLeft = when {
+                    hasVendorLr -> cur.leftBattery
+                    tel.leftLevel in 0..100 -> BudsProtocol.BatteryInfo(ComponentRole.LEFT_EAR, tel.leftLevel, tel.leftCharging)
+                    else -> cur.leftBattery
+                }
+                val nextRight = when {
+                    hasVendorLr -> cur.rightBattery
+                    tel.rightLevel in 0..100 -> BudsProtocol.BatteryInfo(ComponentRole.RIGHT_EAR, tel.rightLevel, tel.rightCharging)
+                    else -> cur.rightBattery
+                }
+                val nextCase = if (tel.caseLevel in 0..100) {
+                    BudsProtocol.BatteryInfo(ComponentRole.CASE, tel.caseLevel, tel.caseCharging)
+                } else {
+                    cur.caseBattery
+                }
+                _budsState.value = cur.copy(
+                    leftBattery = nextLeft,
+                    rightBattery = nextRight,
+                    caseBattery = nextCase,
+                    fastPairActive = true
+                )
+            }
+        }
+
+        fastPairScanCallback = callback
+        try {
+            val fpFilter = ScanFilter.Builder()
+                .setServiceData(ParcelUuid(BluetoothConfig.FAST_PAIR_SERVICE_UUID), byteArrayOf(), byteArrayOf())
+                .build()
+            val settings = ScanSettings.Builder()
+                .setScanMode(
+                    if (isForegroundMode && activeTransport == ActiveTransport.BT_BATTERY_ONLY) {
+                        ScanSettings.SCAN_MODE_LOW_LATENCY
+                    } else {
+                        ScanSettings.SCAN_MODE_LOW_POWER
+                    }
+                )
+                .build()
+            scanner.startScan(listOf(fpFilter), settings, callback)
+            if (!isForegroundMode || activeTransport != ActiveTransport.BT_BATTERY_ONLY) {
+                fastPairStopJob?.cancel()
+                fastPairStopJob = scope.launch {
+                    delay(if (isForegroundMode) 8_000L else 6_000L)
+                    if (gen == sessionGen.get()) stopFastPairScan()
+                }
+            }
+        } catch (t: Throwable) {
+            log("Fast Pair 0xFE2C scan error: ${t.message}")
+            fastPairScanCallback = null
+        }
+    }
+
+    private fun stopFastPairScan() {
+        fastPairStopJob?.cancel()
+        fastPairStopJob = null
+        val cb = fastPairScanCallback ?: return
+        fastPairScanCallback = null
+        try {
+            bluetoothAdapter?.bluetoothLeScanner?.stopScan(cb)
+        } catch (_: Throwable) {}
+    }
+
+    /**
+     * Scans BLE by Classic device name for dual-mode headsets (Marshall, TOZO) whose BLE RPA/MAC differs from BR/EDR.
+     */
+    private suspend fun findBleDeviceByName(nameHint: String?, timeoutMs: Long = 4_500L): BluetoothDevice? {
+        if (nameHint.isNullOrBlank()) return null
+        val scanner = bluetoothAdapter?.bluetoothLeScanner ?: return null
+        val hintLower = nameHint.lowercase().replace("[le]", "").trim()
+        val deferred = CompletableDeferred<BluetoothDevice?>()
+        val cb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val dev = result.device ?: return
+                val rName = try { result.scanRecord?.deviceName ?: dev.name } catch (_: Throwable) { result.scanRecord?.deviceName }
+                if (!rName.isNullOrBlank()) {
+                    val cleanR = rName.lowercase().replace("[le]", "").trim()
+                    if (cleanR == hintLower || cleanR.contains(hintLower) || hintLower.contains(cleanR)) {
+                        if (!deferred.isCompleted) deferred.complete(dev)
+                    }
+                }
+            }
+        }
+        try {
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+            scanner.startScan(null, settings, cb)
+            return withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } catch (t: Throwable) {
+            log("BLE name scan error: ${t.message}")
+            return null
+        } finally {
+            try { scanner.stopScan(cb) } catch (_: Throwable) {}
+        }
+    }
+
+    fun buildDiagnosticsReport(
+        appVersion: String,
+        manualModelOverride: BudsProtocol.BudsModel?,
+        activeCodecLabel: String?,
+        recentLogs: List<String>
+    ): String {
+        val dev = activeBtDevice
+        val devName = try { dev?.name } catch (_: Throwable) { null } ?: "Unknown"
+        val bondStateLabel = try {
+            when (dev?.bondState) {
+                BluetoothDevice.BOND_BONDED -> "BOND_BONDED"
+                BluetoothDevice.BOND_BONDING -> "BOND_BONDING"
+                BluetoothDevice.BOND_NONE -> "BOND_NONE"
+                else -> "UNKNOWN"
+            }
+        } catch (_: Throwable) { "UNKNOWN" }
+
+        return buildString {
+            appendLine("=== realness Diagnostics Report ===")
+            appendLine("App Version: $appVersion")
+            appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) | ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("Device Name: $devName")
+            appendLine("Device MAC: ${activeDeviceAddress ?: "N/A"}")
+            appendLine("Bond State: $bondStateLabel")
+            appendLine("Detected Model: $activeModel (${activeModel.protocolFamily})")
+            appendLine("Manual Override: ${manualModelOverride?.name ?: "Auto"}")
+            appendLine("Effective Protocol: $effectiveFamily")
+            appendLine("Active Transport: $activeTransport (${_connectionState.value})")
+            appendLine("Active Audio Codec: ${activeCodecLabel ?: "N/A"}")
+            val s = _budsState.value
+            appendLine("Battery State: L=${s.leftBattery.level}% (chg=${s.leftBattery.isCharging}), R=${s.rightBattery.level}% (chg=${s.rightBattery.isCharging}), Case=${s.caseBattery.level}% (chg=${s.caseBattery.isCharging}), FastPair=${s.fastPairActive}")
+            appendLine()
+            appendLine("--- SDP UUIDs (${diagnosticsSdpUuids.size}) ---")
+            if (diagnosticsSdpUuids.isEmpty()) {
+                appendLine("(none recorded — connect via BT Classic/paired device first)")
+            } else {
+                diagnosticsSdpUuids.forEach { appendLine("  - $it") }
+            }
+            appendLine()
+            appendLine("--- BLE GATT Services & Characteristics (${diagnosticsGattDump.size} lines) ---")
+            if (diagnosticsGattDump.isEmpty()) {
+                appendLine("(none discovered in this session)")
+            } else {
+                diagnosticsGattDump.forEach { appendLine("  $it") }
+            }
+            appendLine()
+            appendLine("--- Captured BLE Advertisements (${capturedBleAdvs.size}) ---")
+            if (capturedBleAdvs.isEmpty()) {
+                appendLine("(none captured)")
+            } else {
+                capturedBleAdvs.forEach { (k, v) -> appendLine("  $k -> $v") }
+            }
+            appendLine()
+            appendLine("--- Recent Protocol Logs (${recentLogs.size} lines) ---")
+            recentLogs.takeLast(120).forEach { appendLine(it) }
+        }
+    }
+
     private fun enterStandardBluetoothBatteryMode(
         device: BluetoothDevice,
         gen: Int,
@@ -1114,8 +1405,9 @@ class BudsConnectionManager(private val context: Context) {
         activeBtDevice = device
         _budsState.value = BudsProtocol.BudsState(isStandardBluetoothFallback = isFallback)
         _connectionState.value = BleConnectionState.CONNECTED
-        log("Standard Bluetooth battery mode active (HFP${if (tryBleBas) " + BLE BAS 0x180F" else ""})")
+        log("Standard Bluetooth battery mode active (HFP${if (tryBleBas) " + BLE BAS 0x180F" else ""} + Fast Pair 0xFE2C)")
         pollStandardBluetoothBattery(device)
+        startFastPairScan(gen)
         if (tryBleBas) {
             connectGatt(device, gen, transport = BluetoothDevice.TRANSPORT_AUTO, isBatteryOnlyProbe = true)
         }
@@ -1167,7 +1459,9 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.SOUNDCORE_SPP,
             BudsProtocol.ProtocolFamily.JABRA_SPP,
             BudsProtocol.ProtocolFamily.EDIFIER_SPP,
-            BudsProtocol.ProtocolFamily.SOUNDPEATS_SPP -> BluetoothConfig.STANDARD_SPP_ONLY_UUIDS
+            BudsProtocol.ProtocolFamily.SOUNDPEATS_SPP,
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP,
+            BudsProtocol.ProtocolFamily.EARFUN_SPP -> BluetoothConfig.STANDARD_SPP_ONLY_UUIDS
             BudsProtocol.ProtocolFamily.AIROHA_RACE -> BluetoothConfig.AIROHA_RACE_SPP_UUIDS
             BudsProtocol.ProtocolFamily.JIELI_RCSP -> BluetoothConfig.JIELI_SPP_UUIDS
             else -> {
@@ -1327,6 +1621,16 @@ class BudsConnectionManager(private val context: Context) {
                             accumulated = remaining
                             for (pkg in packets) handleIncomingSoundPeatsPacket(pkg)
                         }
+                        BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                            val (packets, remaining) = OneMoreProtocol.parsePacketsFromStreamBuffer(accumulated)
+                            accumulated = remaining
+                            for (pkg in packets) handleIncomingOneMorePacket(pkg)
+                        }
+                        BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                            val (packets, remaining) = EarFunProtocol.parsePacketsFromStreamBuffer(accumulated, isQcc = activeModel.isEarFunQcc)
+                            accumulated = remaining
+                            for (pkg in packets) handleIncomingEarFunPacket(pkg)
+                        }
                         BudsProtocol.ProtocolFamily.AIROHA_RACE -> {
                             val (packets, remaining) = AirohaRaceProtocol.parsePacketsFromStreamBuffer(accumulated)
                             accumulated = remaining
@@ -1451,7 +1755,19 @@ class BudsConnectionManager(private val context: Context) {
         jieliLastAuthResp = null
         jieliVoiceDetails.clear()
         jieliDynamicEq = true
+        marshallAncChar = null
+        marshallEqChar = null
+        marshallRenameChar = null
+        marshallWearChar = null
+        marshallBatLeftChar = null
+        marshallBatRightChar = null
+        marshallBatCaseChar = null
+        marshallReadQueue.clear()
+        marshallReadInFlight = false
+        dualModeBleTargetDevice = null
+        oneMoreSeq = 1
         stopAirPodsBeaconScan()
+        stopFastPairScan()
     }
 
     private fun disconnectInternal(emitUnexpected: Boolean) {
@@ -1599,6 +1915,33 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(MoondropProtocol.buildAncSet(mode, ble = activeTransport == ActiveTransport.BLE_GATT))
                 _budsState.value = _budsState.value.copy(ancMode = mode)
             }
+            BudsProtocol.ProtocolFamily.MARSHALL_GATT -> {
+                log("TX Marshall ANC [${mode.name}]")
+                writeGattChar(marshallAncChar, MarshallProtocol.buildAncSet(mode))
+                _budsState.value = _budsState.value.copy(ancMode = mode)
+            }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                log("TX 1MORE ANC [${mode.name}]")
+                sendRawBytes(OneMoreProtocol.buildAncSet(nextOneMoreSeq(), mode))
+                _budsState.value = _budsState.value.copy(ancMode = mode)
+            }
+            BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                log("TX EarFun ANC [${mode.name}]")
+                sendRawBytes(
+                    EarFunProtocol.buildAncSet(
+                        isQcc = activeModel.isEarFunQcc,
+                        isHeadphoneEf = activeModel == BudsProtocol.BudsModel.EARFUN_WAVE_LIFE,
+                        isAirPro4i = false,
+                        mode = mode
+                    )
+                )
+                _budsState.value = _budsState.value.copy(ancMode = mode)
+            }
+            BudsProtocol.ProtocolFamily.TOZO_GATT -> {
+                log("TX TOZO ANC [${mode.name}]")
+                sendRawBytes(TozoProtocol.buildAncSet(mode))
+                _budsState.value = _budsState.value.copy(ancMode = mode)
+            }
             BudsProtocol.ProtocolFamily.AIROHA_RACE -> {
                 if (activeTransport == ActiveTransport.BLE_BEACON) return
                 log("TX Airoha RACE ANC [${mode.name}]")
@@ -1744,6 +2087,37 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.MOONDROP_GAIA -> {
                 sendRawBytes(MoondropProtocol.buildBatteryGet(ble = activeTransport == ActiveTransport.BLE_GATT))
             }
+            BudsProtocol.ProtocolFamily.MARSHALL_GATT -> {
+                enqueueMarshallRead(marshallBatLeftChar)
+                enqueueMarshallRead(marshallBatRightChar)
+                enqueueMarshallRead(marshallBatCaseChar)
+                enqueueMarshallRead(batteryLevelCharacteristic)
+            }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> sendRawBytes(OneMoreProtocol.buildBatteryReq(nextOneMoreSeq()))
+            BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                if (activeModel.isEarFunQcc) {
+                    scope.launch {
+                        sendRawBytes(EarFunProtocol.buildQcc(EarFunProtocol.QCC_BAT_LEFT))
+                        if (!activeModel.isSingleBatteryHeadset) {
+                            delay(60)
+                            sendRawBytes(EarFunProtocol.buildQcc(EarFunProtocol.QCC_BAT_RIGHT))
+                            delay(60)
+                            sendRawBytes(EarFunProtocol.buildQcc(EarFunProtocol.QCC_BAT_BOX))
+                        }
+                    }
+                } else {
+                    scope.launch {
+                        sendRawBytes(EarFunProtocol.buildEf(EarFunProtocol.EF_BATTERY_GET))
+                        if (!activeModel.isSingleBatteryHeadset) {
+                            delay(60)
+                            sendRawBytes(EarFunProtocol.buildEf(EarFunProtocol.EF_BOX_GET))
+                            delay(60)
+                            sendRawBytes(EarFunProtocol.buildEf(EarFunProtocol.EF_CHARGING_GET))
+                        }
+                    }
+                }
+            }
+            BudsProtocol.ProtocolFamily.TOZO_GATT -> sendRawBytes(TozoProtocol.buildBatteryReq())
             BudsProtocol.ProtocolFamily.AIROHA_RACE -> {
                 if (activeTransport == ActiveTransport.BLE_BEACON) {
                     val cur = _budsState.value
@@ -1837,6 +2211,14 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.QCY_GATT -> sendRawBytes(QcyProtocol.buildQuery(QcyProtocol.CMD_ANC_MODE))
             BudsProtocol.ProtocolFamily.BASEUS_GATT -> {}
             BudsProtocol.ProtocolFamily.MOONDROP_GAIA -> sendRawBytes(MoondropProtocol.buildAncGet(ble = activeTransport == ActiveTransport.BLE_GATT))
+            BudsProtocol.ProtocolFamily.MARSHALL_GATT -> enqueueMarshallRead(marshallAncChar)
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> sendRawBytes(OneMoreProtocol.buildAncReq(nextOneMoreSeq()))
+            BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                val cmd = if (activeModel.isEarFunQcc) EarFunProtocol.buildQcc(EarFunProtocol.QCC_ANC_GET)
+                else EarFunProtocol.buildEf(EarFunProtocol.EF_ANC_GET)
+                sendRawBytes(cmd)
+            }
+            BudsProtocol.ProtocolFamily.TOZO_GATT -> sendRawBytes(TozoProtocol.buildAncReq())
             BudsProtocol.ProtocolFamily.AIROHA_RACE -> {
                 if (activeTransport != ActiveTransport.BLE_BEACON) {
                     sendRawBytes(AirohaRaceProtocol.buildAncStatusReq())
@@ -1944,6 +2326,21 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(BaseusProtocol.buildGameModeSet(enabled, baseusUseCrc))
                 _budsState.value = _budsState.value.copy(gameMode = enabled)
             }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                log("TX 1MORE GameMode [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(OneMoreProtocol.buildGameModeSet(nextOneMoreSeq(), enabled))
+                _budsState.value = _budsState.value.copy(gameMode = enabled)
+            }
+            BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                log("TX EarFun GameMode [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(EarFunProtocol.buildGameSet(isQcc = activeModel.isEarFunQcc, enabled = enabled))
+                _budsState.value = _budsState.value.copy(gameMode = enabled)
+            }
+            BudsProtocol.ProtocolFamily.TOZO_GATT -> {
+                log("TX TOZO GameMode [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(TozoProtocol.buildGameModeSet(enabled))
+                _budsState.value = _budsState.value.copy(gameMode = enabled)
+            }
             BudsProtocol.ProtocolFamily.AIROHA_RACE -> {
                 if (activeTransport == ActiveTransport.BLE_BEACON) return
                 log("TX Airoha RACE GameMode [${if (enabled) "ON" else "OFF"}]")
@@ -2018,6 +2415,18 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(QcyProtocol.buildSpatialSet(enabled))
                 _budsState.value = _budsState.value.copy(spatialAudio = enabled)
             }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                log("TX 1MORE Spatial [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(OneMoreProtocol.buildSpatialSet(nextOneMoreSeq(), enabled))
+                _budsState.value = _budsState.value.copy(spatialAudio = enabled)
+            }
+            BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                if (activeModel.isEarFunEf) {
+                    log("TX EarFun Spatial [${if (enabled) "ON" else "OFF"}]")
+                    sendRawBytes(EarFunProtocol.buildSpatialSet(enabled))
+                    _budsState.value = _budsState.value.copy(spatialAudio = enabled)
+                }
+            }
             BudsProtocol.ProtocolFamily.REALME_TL -> {
                 val frame = BudsProtocol.buildSwitchFeatureCommandFrame(BudsProtocol.FEATURE_ID_SPATIAL_AUDIO, enabled)
                 log("TX SpatialAudio [${if (enabled) "ON" else "OFF"}]: ${frame.joinToString(" ") { "%02X".format(it) }}")
@@ -2079,6 +2488,16 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.QCY_GATT -> {
                 log("TX QCY LDAC [${if (enabled) "ON" else "OFF"}]")
                 sendRawBytes(QcyProtocol.buildLdacSet(enabled))
+                _budsState.value = _budsState.value.copy(highQualityAudio = enabled)
+            }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                log("TX 1MORE LDAC [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(OneMoreProtocol.buildPacket(OneMoreProtocol.CMD_CONN_MODE_SET, nextOneMoreSeq(), byteArrayOf(if (enabled) 0x02 else 0x00)))
+                _budsState.value = _budsState.value.copy(highQualityAudio = enabled)
+            }
+            BudsProtocol.ProtocolFamily.TOZO_GATT -> {
+                log("TX TOZO LDAC [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(TozoProtocol.buildLdacSet(enabled))
                 _budsState.value = _budsState.value.copy(highQualityAudio = enabled)
             }
             BudsProtocol.ProtocolFamily.REALME_TL -> {
@@ -2198,6 +2617,18 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(SoundPeatsProtocol.buildMultipointSet(enabled))
                 _budsState.value = _budsState.value.copy(dualConnection = enabled)
             }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                sendRawBytes(OneMoreProtocol.buildDualSet(nextOneMoreSeq(), enabled))
+                _budsState.value = _budsState.value.copy(dualConnection = enabled)
+            }
+            BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                sendRawBytes(EarFunProtocol.buildDualSet(isQcc = activeModel.isEarFunQcc, enabled = enabled))
+                _budsState.value = _budsState.value.copy(dualConnection = enabled)
+            }
+            BudsProtocol.ProtocolFamily.TOZO_GATT -> {
+                sendRawBytes(TozoProtocol.buildDualSet(enabled))
+                _budsState.value = _budsState.value.copy(dualConnection = enabled)
+            }
             BudsProtocol.ProtocolFamily.REALME_TL -> {
                 val frame = BudsProtocol.buildSwitchFeatureCommandFrame(BudsProtocol.FEATURE_ID_DUAL_CONNECTION, enabled)
                 log("TX DualConnection [${if (enabled) "ON" else "OFF"}]: ${frame.joinToString(" ") { "%02X".format(it) }}")
@@ -2296,6 +2727,18 @@ class BudsConnectionManager(private val context: Context) {
             }
             BudsProtocol.ProtocolFamily.QCY_GATT -> {
                 sendRawBytes(QcyProtocol.buildInEarSet(enabled))
+                _budsState.value = _budsState.value.copy(autoPlayPause = enabled)
+            }
+            BudsProtocol.ProtocolFamily.MARSHALL_GATT -> {
+                writeGattChar(marshallWearChar, byteArrayOf(if (enabled) 0x01 else 0x00))
+                _budsState.value = _budsState.value.copy(autoPlayPause = enabled)
+            }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                sendRawBytes(OneMoreProtocol.buildAutoPlaySet(nextOneMoreSeq(), enabled))
+                _budsState.value = _budsState.value.copy(autoPlayPause = enabled)
+            }
+            BudsProtocol.ProtocolFamily.TOZO_GATT -> {
+                sendRawBytes(TozoProtocol.buildWearSet(enabled))
                 _budsState.value = _budsState.value.copy(autoPlayPause = enabled)
             }
             BudsProtocol.ProtocolFamily.HUILIAN_SPP -> {
@@ -2623,6 +3066,43 @@ class BudsConnectionManager(private val context: Context) {
                     customEqGains = clampedGains
                 )
             }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                log("TX 1MORE CustomEQ [gains=$clampedGains]")
+                scope.launch {
+                    sendRawBytes(OneMoreProtocol.buildPacket(OneMoreProtocol.CMD_EQ_PRESET_SET, nextOneMoreSeq(), byteArrayOf(0x0C)))
+                    delay(50)
+                    sendRawBytes(OneMoreProtocol.buildEqCustomSet(nextOneMoreSeq(), clampedGains))
+                }
+                _budsState.value = currentState.copy(
+                    eqPreset = null,
+                    activeCustomEqName = "Custom",
+                    customEqGains = clampedGains
+                )
+            }
+            BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                if (!activeModel.isEarFunEf) return
+                log("TX EarFun CustomEQ [gains=$clampedGains]")
+                scope.launch {
+                    for (frame in EarFunProtocol.buildEfCustomEqFrames(clampedGains)) {
+                        sendRawBytes(frame)
+                        delay(45)
+                    }
+                }
+                _budsState.value = currentState.copy(
+                    eqPreset = null,
+                    activeCustomEqName = "Custom",
+                    customEqGains = clampedGains
+                )
+            }
+            BudsProtocol.ProtocolFamily.TOZO_GATT -> {
+                log("TX TOZO CustomEQ [gains=$clampedGains]")
+                sendRawBytes(TozoProtocol.buildCustomEqSet(clampedGains))
+                _budsState.value = currentState.copy(
+                    eqPreset = null,
+                    activeCustomEqName = "Custom",
+                    customEqGains = clampedGains
+                )
+            }
             BudsProtocol.ProtocolFamily.JIELI_RCSP -> {
                 if (activeTransport == ActiveTransport.BLE_BEACON) return
                 log("TX JieLi RCSP CustomEQ [gains=$clampedGains, dynamic=$jieliDynamicEq]")
@@ -2693,6 +3173,20 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(GalaxyProtocol.buildFindBudsWrite(enabled, legacy))
                 _budsState.value = _budsState.value.copy(hardwareFindActive = enabled)
             }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                val left = enabled && channel != FindBudsChannel.RIGHT
+                val right = enabled && channel != FindBudsChannel.LEFT
+                log("TX 1MORE FindBuds [L=$left, R=$right]")
+                sendRawBytes(OneMoreProtocol.buildFindRing(nextOneMoreSeq(), left, right))
+                _budsState.value = _budsState.value.copy(hardwareFindActive = enabled)
+            }
+            BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                val left = enabled && channel != FindBudsChannel.RIGHT
+                val right = enabled && channel != FindBudsChannel.LEFT
+                log("TX EarFun FindBuds [L=$left, R=$right]")
+                sendRawBytes(EarFunProtocol.buildFindSet(isQcc = activeModel.isEarFunQcc, left = left, right = right))
+                _budsState.value = _budsState.value.copy(hardwareFindActive = enabled)
+            }
             BudsProtocol.ProtocolFamily.JIELI_RCSP -> {
                 if (activeTransport == ActiveTransport.BLE_BEACON) return
                 log("TX JieLi RCSP FindBuds [${if (enabled) "ON" else "OFF"}]")
@@ -2712,6 +3206,14 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.BOSE_BMAP_SPP -> {
                 log("TX Bose Rename -> \"$newName\"")
                 sendRawBytes(BoseProtocol.buildRename(newName))
+                true
+            }
+            BudsProtocol.ProtocolFamily.MARSHALL_GATT -> {
+                val char = marshallRenameChar ?: return false
+                val bytes = newName.trim().toByteArray(Charsets.UTF_8).let { if (it.size > 31) it.copyOf(31) else it }
+                if (bytes.isEmpty()) return false
+                log("TX Marshall Rename -> \"$newName\"")
+                writeGattChar(char, bytes)
                 true
             }
             BudsProtocol.ProtocolFamily.HUILIAN_SPP -> {
@@ -2798,6 +3300,27 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.MOONDROP_GAIA -> {
                 log("TX Moondrop EQ [${preset.name}]")
                 sendRawBytes(MoondropProtocol.buildEqPresetSet(preset, ble = activeTransport == ActiveTransport.BLE_GATT))
+                applyStandardEqState(preset)
+            }
+            BudsProtocol.ProtocolFamily.MARSHALL_GATT -> {
+                val eqChar = marshallEqChar ?: return
+                val (assignStep, activateStep) = MarshallProtocol.buildEqPresetSteps(preset)
+                log("TX Marshall EQ [${preset.name}]")
+                scope.launch {
+                    writeGattChar(eqChar, assignStep)
+                    delay(80)
+                    writeGattChar(eqChar, activateStep)
+                }
+                applyStandardEqState(preset)
+            }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                log("TX 1MORE EQ [${preset.name}]")
+                sendRawBytes(OneMoreProtocol.buildEqPresetSet(nextOneMoreSeq(), preset))
+                applyStandardEqState(preset)
+            }
+            BudsProtocol.ProtocolFamily.TOZO_GATT -> {
+                log("TX TOZO EQ [${preset.name}]")
+                sendRawBytes(TozoProtocol.buildEqPresetSet(preset))
                 applyStandardEqState(preset)
             }
             BudsProtocol.ProtocolFamily.HUILIAN_SPP -> {
@@ -2895,6 +3418,73 @@ class BudsConnectionManager(private val context: Context) {
         sendRawBytes(BudsProtocol.wrapOppoFrame(data))
     }
 
+    private fun enqueueMarshallRead(char: BluetoothGattCharacteristic?) {
+        if (char == null) return
+        synchronized(marshallReadQueue) {
+            if (!marshallReadQueue.contains(char)) {
+                marshallReadQueue.addLast(char)
+            }
+        }
+        pumpNextMarshallRead()
+    }
+
+    private fun pumpNextMarshallRead() {
+        val gatt = bluetoothGatt ?: return
+        val next = synchronized(marshallReadQueue) {
+            if (marshallReadInFlight || marshallReadQueue.isEmpty()) return
+            marshallReadInFlight = true
+            marshallReadQueue.removeFirst()
+        }
+        try {
+            if (!gatt.readCharacteristic(next)) {
+                marshallReadInFlight = false
+                pumpNextMarshallRead()
+            }
+        } catch (_: Exception) {
+            marshallReadInFlight = false
+        }
+    }
+
+    private suspend fun writeGattCharLocked(gatt: BluetoothGatt, char: BluetoothGattCharacteristic, wireData: ByteArray) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val writeType = if ((char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                } else {
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                }
+                gatt.writeCharacteristic(char, wireData, writeType)
+            } else {
+                @Suppress("DEPRECATION")
+                char.value = wireData
+                char.writeType = if ((char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                } else {
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                }
+                @Suppress("DEPRECATION")
+                gatt.writeCharacteristic(char)
+            }
+            delay(40)
+        } catch (e: Exception) {
+            log("Error sending GATT: ${e.message}")
+        }
+    }
+
+    private fun writeGattChar(char: BluetoothGattCharacteristic?, wireData: ByteArray) {
+        val gatt = bluetoothGatt
+        if (gatt == null || char == null) {
+            log("Error: GATT characteristic not ready")
+            return
+        }
+        log("TX GATT [${char.uuid.toString().substring(4, 8)}] [${wireData.joinToString(" ") { "%02X".format(it) }}]")
+        scope.launch {
+            sendMutex.withLock {
+                writeGattCharLocked(gatt, char, wireData)
+            }
+        }
+    }
+
     /**
      * Отправка готового wire-массива байтов в активный транспорт (SPP или GATT).
      */
@@ -2924,28 +3514,7 @@ class BudsConnectionManager(private val context: Context) {
                             log("Error: GATT write characteristic not ready")
                             return@withLock
                         }
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                val writeType = if ((char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
-                                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                                } else {
-                                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                                }
-                                gatt.writeCharacteristic(char, wireData, writeType)
-                            } else {
-                                char.value = wireData
-                                if ((char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
-                                    char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                                } else {
-                                    char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                                }
-                                @Suppress("DEPRECATION")
-                                gatt.writeCharacteristic(char)
-                            }
-                            delay(40)
-                        } catch (e: Exception) {
-                            log("Error sending GATT: ${e.message}")
-                        }
+                        writeGattCharLocked(gatt, char, wireData)
                     }
                     ActiveTransport.BLE_BEACON -> {
                         // Passive read-only beacon transport
@@ -3095,6 +3664,77 @@ class BudsConnectionManager(private val context: Context) {
                     sendRawBytes(MoondropProtocol.buildBatteryGet(isBle))
                     delay(90)
                     sendRawBytes(MoondropProtocol.buildAncGet(isBle))
+                    if (isForegroundMode) startFastPairScan(gen)
+                    startPolling(gen)
+                    return@launch
+                }
+                BudsProtocol.ProtocolFamily.MARSHALL_GATT -> {
+                    refreshBattery()
+                    if (activeModel.supportsAnc) enqueueMarshallRead(marshallAncChar)
+                    enqueueMarshallRead(marshallEqChar)
+                    enqueueMarshallRead(marshallWearChar)
+                    if (isForegroundMode) startFastPairScan(gen)
+                    startPolling(gen)
+                    return@launch
+                }
+                BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                    sendRawBytes(OneMoreProtocol.buildHandshake(nextOneMoreSeq()))
+                    delay(80)
+                    sendRawBytes(OneMoreProtocol.buildBatteryReq(nextOneMoreSeq()))
+                    if (activeModel.supportsAnc) {
+                        delay(70)
+                        sendRawBytes(OneMoreProtocol.buildAncReq(nextOneMoreSeq()))
+                    }
+                    delay(70)
+                    sendRawBytes(OneMoreProtocol.buildConnModeReq(nextOneMoreSeq()))
+                    delay(70)
+                    sendRawBytes(OneMoreProtocol.buildDualReq(nextOneMoreSeq()))
+                    if (activeModel.supportsAutoPlayPause) {
+                        delay(70)
+                        sendRawBytes(OneMoreProtocol.buildAutoPlayReq(nextOneMoreSeq()))
+                    }
+                    if (activeModel.supportsSpatialAudio) {
+                        delay(70)
+                        sendRawBytes(OneMoreProtocol.buildSpatialReq(nextOneMoreSeq()))
+                    }
+                    if (activeModel.supportsEq) {
+                        delay(70)
+                        sendRawBytes(OneMoreProtocol.buildEqPresetReq(nextOneMoreSeq()))
+                    }
+                    if (activeModel.supportsCustomEq) {
+                        delay(70)
+                        sendRawBytes(OneMoreProtocol.buildEqParamsReq(nextOneMoreSeq()))
+                    }
+                    if (isForegroundMode) startFastPairScan(gen)
+                    startPolling(gen)
+                    return@launch
+                }
+                BudsProtocol.ProtocolFamily.EARFUN_SPP -> {
+                    val cmds = EarFunProtocol.buildQueryList(
+                        isQcc = activeModel.isEarFunQcc,
+                        singleHeadset = activeModel.isSingleBatteryHeadset,
+                        hasSpatial = activeModel.supportsSpatialAudio
+                    )
+                    for (cmd in cmds) {
+                        if (gen != sessionGen.get()) return@launch
+                        sendRawBytes(cmd)
+                        delay(70)
+                    }
+                    if (isForegroundMode) startFastPairScan(gen)
+                    startPolling(gen)
+                    return@launch
+                }
+                BudsProtocol.ProtocolFamily.TOZO_GATT -> {
+                    sendRawBytes(TozoProtocol.buildBatteryReq())
+                    delay(90)
+                    sendRawBytes(TozoProtocol.buildGameModeReq())
+                    if (activeModel.supportsAnc) {
+                        delay(90)
+                        sendRawBytes(TozoProtocol.buildAncReq())
+                    }
+                    delay(90)
+                    sendRawBytes(TozoProtocol.buildGet(TozoProtocol.PARAM_EQ))
+                    if (isForegroundMode) startFastPairScan(gen)
                     startPolling(gen)
                     return@launch
                 }
@@ -3262,6 +3902,7 @@ class BudsConnectionManager(private val context: Context) {
                     activeTransport == ActiveTransport.BT_BATTERY_ONLY || activeModel.isLogitech || activeModel.isGenericBluetooth -> 15_000L
                     activeModel.isBose || activeModel.isSennheiser || activeModel.isJabra || activeModel.isSony || activeModel.isXiaomi -> 10_000L
                     activeModel.isSoundcore || activeModel.isJbl ||
+                        activeModel.isMarshall || activeModel.isOneMore || activeModel.isEarFun || activeModel.isTozo ||
                         effectiveFamily == BudsProtocol.ProtocolFamily.JIELI_RCSP ||
                         effectiveFamily == BudsProtocol.ProtocolFamily.AIROHA_RACE ||
                         effectiveFamily == BudsProtocol.ProtocolFamily.HUILIAN_SPP -> 5_000L
@@ -3291,7 +3932,10 @@ class BudsConnectionManager(private val context: Context) {
                     refreshAncState()
                     continue
                 }
-                if (activeModel.isBose || activeModel.isSoundcore || activeModel.isSennheiser || activeModel.isJabra || activeModel.isSony || activeModel.isXiaomi || activeModel.isJbl) {
+                if (activeModel.isBose || activeModel.isSoundcore || activeModel.isSennheiser ||
+                    activeModel.isJabra || activeModel.isSony || activeModel.isXiaomi || activeModel.isJbl ||
+                    activeModel.isMarshall || activeModel.isOneMore || activeModel.isEarFun || activeModel.isTozo
+                ) {
                     refreshBattery()
                     delay(80)
                     if (activeModel.supportsAnc) refreshAncState()
@@ -3341,8 +3985,8 @@ class BudsConnectionManager(private val context: Context) {
     private fun pollStandardBluetoothBattery(device: BluetoothDevice) {
         try {
             val cur = _budsState.value
-            // Never overwrite live BLE beacon L/R/Case/charging with coarse single-percentage HFP
-            if (activeTransport == ActiveTransport.BLE_BEACON &&
+            // Never overwrite live BLE beacon or Fast Pair (0xFE2C) L/R/Case/charging with coarse single-percentage HFP
+            if ((activeTransport == ActiveTransport.BLE_BEACON || cur.fastPairActive) &&
                 (cur.leftBattery.level in 0..100 || cur.rightBattery.level in 0..100)
             ) {
                 return
@@ -3352,7 +3996,7 @@ class BudsConnectionManager(private val context: Context) {
             if (raw in 0..100) {
                 val hours = if (activeModel == BudsProtocol.BudsModel.LOGITECH_G435) (raw / 100f) * 18.0f else null
                 log("RX BT HFP Battery (${device.name}): $raw%")
-                val preservedCase = if (activeTransport == ActiveTransport.BLE_BEACON && cur.caseBattery.level in 0..100) {
+                val preservedCase = if ((activeTransport == ActiveTransport.BLE_BEACON || cur.fastPairActive) && cur.caseBattery.level in 0..100) {
                     cur.caseBattery
                 } else {
                     BudsProtocol.BatteryInfo(ComponentRole.CASE, -1, false)
@@ -3411,17 +4055,37 @@ class BudsConnectionManager(private val context: Context) {
                         } else {
                             disconnect()
                         }
-                    } else if (activeModel.isJbl || activeModel.isQcy || activeModel.isBaseus || activeModel.isMoondrop || activeModel.isEdifier || activeModel.isSoundPeats) {
+                    } else if (activeModel.isJbl || activeModel.isQcy || activeModel.isBaseus || activeModel.isMoondrop ||
+                        activeModel.isEdifier || activeModel.isSoundPeats || activeModel.isMarshall || activeModel.isTozo
+                    ) {
                         val dev = activeBtDevice
                         val gen = sessionGen.get()
                         try { gatt.close() } catch (_: Exception) {}
                         if (bluetoothGatt == gatt) bluetoothGatt = null
                         if (dev != null && jblGattRetryAttempt == 0) {
                             jblGattRetryAttempt = 1
-                            log("${activeModel.protocolFamily} BLE GATT failed (status=$status), retrying with TRANSPORT_AUTO...")
-                            connectGatt(dev, gen, transport = BluetoothDevice.TRANSPORT_AUTO, isBatteryOnlyProbe = false)
+                            if (activeModel.isMarshall || activeModel.isTozo) {
+                                log("${activeModel.protocolFamily} BLE GATT on BR/EDR MAC failed (status=$status), scanning BLE by name...")
+                                scope.launch {
+                                    val bleDev = findBleDeviceByName(dev.name)
+                                    if (gen != sessionGen.get()) return@launch
+                                    if (bleDev != null) {
+                                        dualModeBleTargetDevice = bleDev
+                                        log("✓ Found BLE peer ${bleDev.address} (${bleDev.name ?: dev.name}), connecting GATT...")
+                                        if (activeModel.isMarshall && bleDev.bondState == BluetoothDevice.BOND_NONE) {
+                                            try { bleDev.createBond() } catch (_: Throwable) {}
+                                        }
+                                        connectGatt(bleDev, gen, transport = BluetoothDevice.TRANSPORT_LE, isBatteryOnlyProbe = false)
+                                    } else {
+                                        connectGatt(dev, gen, transport = BluetoothDevice.TRANSPORT_AUTO, isBatteryOnlyProbe = false)
+                                    }
+                                }
+                            } else {
+                                log("${activeModel.protocolFamily} BLE GATT failed (status=$status), retrying with TRANSPORT_AUTO...")
+                                connectGatt(dev, gen, transport = BluetoothDevice.TRANSPORT_AUTO, isBatteryOnlyProbe = false)
+                            }
                         } else if (dev != null) {
-                            log("${activeModel.protocolFamily} vendor GATT unavailable (status=$status) -> falling back to standard Bluetooth battery (HFP)")
+                            log("${activeModel.protocolFamily} vendor GATT unavailable (status=$status) -> falling back to standard Bluetooth battery (HFP + Fast Pair)")
                             enterStandardBluetoothBatteryMode(dev, gen, isFallback = true, tryBleBas = false)
                         } else {
                             disconnect()
@@ -3487,6 +4151,23 @@ class BudsConnectionManager(private val context: Context) {
             }
 
             // Standard Bluetooth / Logitech G435 Bluetooth mode: read BLE Battery Service (0x180F / 0x2A19)
+            // Record discovered GATT table for diagnostic export
+            diagnosticsGattDump.clear()
+            for (svc in gatt.services) {
+                diagnosticsGattDump.add("Service ${svc.uuid}")
+                for (ch in svc.characteristics) {
+                    val p = ch.properties
+                    val flags = buildList {
+                        if ((p and BluetoothGattCharacteristic.PROPERTY_READ) != 0) add("R")
+                        if ((p and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) add("W")
+                        if ((p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) add("WNR")
+                        if ((p and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) add("N")
+                        if ((p and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) add("I")
+                    }.joinToString("|").ifEmpty { "-" }
+                    diagnosticsGattDump.add("  Char ${ch.uuid} [$flags]")
+                }
+            }
+
             if (isBatteryOnlyGattProbe || activeModel.isLogitech || activeModel.isGenericBluetooth) {
                 val bas = gatt.getService(BluetoothConfig.BATTERY_SERVICE)
                 val lvlChar = bas?.getCharacteristic(BluetoothConfig.BATTERY_LEVEL_CHAR)
@@ -3551,6 +4232,51 @@ class BudsConnectionManager(private val context: Context) {
                 if (gaiaSvc != null) {
                     foundWrite = gaiaSvc.getCharacteristic(BluetoothConfig.GAIA_BLE_WRITE)
                     foundNotify = gaiaSvc.getCharacteristic(BluetoothConfig.GAIA_BLE_NOTIFY)
+                }
+            } else if (activeModel.isTozo) {
+                val tozoSvc = gatt.getService(BluetoothConfig.TOZO_GATT_SERVICE)
+                if (tozoSvc != null) {
+                    foundWrite = tozoSvc.getCharacteristic(BluetoothConfig.TOZO_GATT_WRITE)
+                    foundNotify = tozoSvc.getCharacteristic(BluetoothConfig.TOZO_GATT_NOTIFY)
+                }
+                if (foundWrite == null || foundNotify == null) {
+                    val tozoLegacy = gatt.getService(BluetoothConfig.TOZO_LEGACY_SERVICE)
+                    if (tozoLegacy != null) {
+                        foundWrite = tozoLegacy.getCharacteristic(BluetoothConfig.TOZO_LEGACY_WRITE)
+                        foundNotify = tozoLegacy.getCharacteristic(BluetoothConfig.TOZO_LEGACY_NOTIFY)
+                    }
+                }
+            } else if (activeModel.isMarshall) {
+                fun findChar(vararg uuids: UUID): BluetoothGattCharacteristic? {
+                    for (u in uuids) {
+                        for (svc in gatt.services) {
+                            svc.getCharacteristic(u)?.let { return it }
+                        }
+                    }
+                    return null
+                }
+                marshallAncChar = findChar(BluetoothConfig.MARSHALL_ANC_CHAR, BluetoothConfig.MARSHALL_ANC_LEGACY_CHAR)
+                marshallEqChar = findChar(BluetoothConfig.MARSHALL_EQ_CHAR, BluetoothConfig.MARSHALL_EQ_LEGACY_CHAR)
+                marshallRenameChar = findChar(BluetoothConfig.MARSHALL_RENAME_CHAR, BluetoothConfig.MARSHALL_RENAME_LEGACY_CHAR)
+                marshallWearChar = findChar(BluetoothConfig.MARSHALL_WEAR_ACTION_CHAR)
+                marshallBatLeftChar = findChar(BluetoothConfig.MARSHALL_BAT_LEFT_CHAR)
+                marshallBatRightChar = findChar(BluetoothConfig.MARSHALL_BAT_RIGHT_CHAR)
+                marshallBatCaseChar = findChar(BluetoothConfig.MARSHALL_BAT_CASE_CHAR)
+                batteryLevelCharacteristic = gatt.getService(BluetoothConfig.BATTERY_SERVICE)
+                    ?.getCharacteristic(BluetoothConfig.BATTERY_LEVEL_CHAR)
+
+                if (marshallAncChar != null || marshallEqChar != null || marshallBatLeftChar != null || batteryLevelCharacteristic != null) {
+                    val notifyCandidate = marshallAncChar?.takeIf { (it.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0 }
+                        ?: marshallEqChar?.takeIf { (it.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0 }
+                        ?: batteryLevelCharacteristic?.takeIf { (it.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0 }
+                    notifyCharacteristic = notifyCandidate
+                    if (notifyCandidate != null) {
+                        _connectionState.value = BleConnectionState.SUBSCRIBING
+                        enableNotifications(gatt, notifyCandidate)
+                    } else {
+                        finishGattConnection()
+                    }
+                    return
                 }
             } else if (activeModel.isJbl) {
                 val jblSvc = gatt.getService(BluetoothConfig.JBL_GATT_SERVICE)
@@ -3618,8 +4344,10 @@ class BudsConnectionManager(private val context: Context) {
             if (foundWrite == null || foundNotify == null) {
                 log("GATT: write/notify characteristics not found")
                 val dev = activeBtDevice
-                if (dev != null && (activeModel.isQcy || activeModel.isBaseus || activeModel.isMoondrop || activeModel.isEdifier || activeModel.isSoundPeats)) {
-                    log("${activeModel.protocolFamily} GATT service not found -> falling back to standard Bluetooth battery (HFP)")
+                if (dev != null && (activeModel.isQcy || activeModel.isBaseus || activeModel.isMoondrop ||
+                        activeModel.isEdifier || activeModel.isSoundPeats || activeModel.isMarshall || activeModel.isTozo)
+                ) {
+                    log("${activeModel.protocolFamily} GATT service not found -> falling back to standard Bluetooth battery (HFP + Fast Pair)")
                     enterStandardBluetoothBatteryMode(dev, sessionGen.get(), isFallback = true, tryBleBas = false)
                 } else {
                     disconnect()
@@ -3688,22 +4416,37 @@ class BudsConnectionManager(private val context: Context) {
         }
 
         override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
-            if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == BluetoothConfig.BATTERY_LEVEL_CHAR) {
+            marshallReadInFlight = false
+            pumpNextMarshallRead()
+            if (status != BluetoothGatt.GATT_SUCCESS) return
+            if (activeModel.isMarshall) {
+                handleIncomingMarshallChar(characteristic.uuid, value)
+            } else if (characteristic.uuid == BluetoothConfig.BATTERY_LEVEL_CHAR) {
                 handleBatteryCharValue(value)
             }
         }
 
         @Deprecated("Deprecated in Java")
         override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == BluetoothConfig.BATTERY_LEVEL_CHAR) {
-                @Suppress("DEPRECATION")
-                characteristic.value?.let { handleBatteryCharValue(it) }
+            marshallReadInFlight = false
+            pumpNextMarshallRead()
+            if (status != BluetoothGatt.GATT_SUCCESS) return
+            @Suppress("DEPRECATION")
+            val bytes = characteristic.value ?: return
+            if (activeModel.isMarshall) {
+                handleIncomingMarshallChar(characteristic.uuid, bytes)
+            } else if (characteristic.uuid == BluetoothConfig.BATTERY_LEVEL_CHAR) {
+                handleBatteryCharValue(bytes)
             }
         }
 
-        private fun handleGattRx(bytes: ByteArray) {
+        private fun handleGattRx(bytes: ByteArray, charUuid: UUID) {
             if (isBatteryOnlyGattProbe || activeModel.isLogitech || activeModel.isGenericBluetooth) {
                 handleBatteryCharValue(bytes)
+            } else if (activeModel.isMarshall) {
+                handleIncomingMarshallChar(charUuid, bytes)
+            } else if (activeModel.isTozo) {
+                handleIncomingTozoBytes(bytes)
             } else if (activeModel.isJbl) {
                 jblAcc += bytes
                 val (pkts, rem) = JblProtocol.parsePacketsFromStreamBuffer(jblAcc)
@@ -3741,13 +4484,13 @@ class BudsConnectionManager(private val context: Context) {
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-            handleGattRx(value)
+            handleGattRx(value, characteristic.uuid)
         }
 
         @Deprecated("Deprecated in Java")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             @Suppress("DEPRECATION")
-            characteristic.value?.let { bytes -> handleGattRx(bytes) }
+            characteristic.value?.let { bytes -> handleGattRx(bytes, characteristic.uuid) }
         }
     }
 
@@ -5134,6 +5877,205 @@ class BudsConnectionManager(private val context: Context) {
                         BudsProtocol.BatteryInfo(ComponentRole.RIGHT_EAR, lvl, false)
                     ), isSnapshot = false)
                 }
+            }
+        }
+    }
+
+    private fun handleIncomingMarshallChar(uuid: UUID, raw: ByteArray) {
+        if (raw.isEmpty()) return
+        when (uuid) {
+            BluetoothConfig.MARSHALL_ANC_CHAR, BluetoothConfig.MARSHALL_ANC_LEGACY_CHAR -> {
+                MarshallProtocol.parseAncMode(raw)?.let { _budsState.value = _budsState.value.copy(ancMode = it) }
+            }
+            BluetoothConfig.MARSHALL_EQ_CHAR, BluetoothConfig.MARSHALL_EQ_LEGACY_CHAR -> {
+                MarshallProtocol.parseEqPreset(raw)?.let { applyStandardEqState(it) }
+            }
+            BluetoothConfig.MARSHALL_WEAR_ACTION_CHAR -> {
+                _budsState.value = _budsState.value.copy(autoPlayPause = (raw[0].toInt() and 0xFF) != 0)
+            }
+            BluetoothConfig.MARSHALL_BAT_LEFT_CHAR -> {
+                val lvl = raw[0].toInt() and 0xFF
+                if (lvl in 0..100) updateBatteryState(listOf(BudsProtocol.BatteryInfo(ComponentRole.LEFT_EAR, lvl, false)), isSnapshot = false)
+            }
+            BluetoothConfig.MARSHALL_BAT_RIGHT_CHAR -> {
+                val lvl = raw[0].toInt() and 0xFF
+                if (lvl in 0..100) updateBatteryState(listOf(BudsProtocol.BatteryInfo(ComponentRole.RIGHT_EAR, lvl, false)), isSnapshot = false)
+            }
+            BluetoothConfig.MARSHALL_BAT_CASE_CHAR -> {
+                val lvl = raw[0].toInt() and 0xFF
+                if (lvl in 0..100) updateBatteryState(listOf(BudsProtocol.BatteryInfo(ComponentRole.CASE, lvl, false)), isSnapshot = false)
+            }
+            BluetoothConfig.BATTERY_LEVEL_CHAR -> {
+                val lvl = raw[0].toInt() and 0xFF
+                if (lvl in 0..100 && activeModel.isSingleBatteryHeadset) {
+                    updateBatteryState(listOf(BudsProtocol.BatteryInfo(ComponentRole.LEFT_EAR, lvl, false)), isSnapshot = true)
+                }
+            }
+        }
+    }
+
+    private fun handleIncomingOneMorePacket(pkg: OneMoreProtocol.Packet) {
+        val p = pkg.payload
+        if (p.isEmpty()) return
+        val v = p[0].toInt() and 0xFF
+        when (pkg.cmd) {
+            OneMoreProtocol.CMD_BATTERY_GET -> {
+                val bats = OneMoreProtocol.parseBattery(p, activeModel.isSingleBatteryHeadset)
+                if (bats.isNotEmpty()) updateBatteryState(bats, isSnapshot = true)
+            }
+            OneMoreProtocol.CMD_ANC_GET -> {
+                OneMoreProtocol.parseAncMode(p)?.let { _budsState.value = _budsState.value.copy(ancMode = it) }
+            }
+            OneMoreProtocol.CMD_CONN_MODE_GET -> {
+                _budsState.value = _budsState.value.copy(
+                    gameMode = (v == 1),
+                    highQualityAudio = (v == 2)
+                )
+            }
+            OneMoreProtocol.CMD_DUAL_GET -> {
+                _budsState.value = _budsState.value.copy(dualConnection = (v == 1))
+            }
+            OneMoreProtocol.CMD_SPATIAL_GET -> {
+                _budsState.value = _budsState.value.copy(spatialAudio = (v == 1))
+            }
+            OneMoreProtocol.CMD_AUTOPLAY_GET -> {
+                _budsState.value = _budsState.value.copy(autoPlayPause = (v != 2))
+            }
+            OneMoreProtocol.CMD_EQ_PRESET_GET -> {
+                OneMoreProtocol.parseEqPreset(p)?.let { applyStandardEqState(it) }
+            }
+            OneMoreProtocol.CMD_EQ_PARAMS_GET -> {
+                if (p.size >= 70) {
+                    val parsedGains = (0 until 10).map { i ->
+                        val raw = ((p[i * 7 + 1].toInt() and 0xFF) shl 8) or (p[i * 7 + 2].toInt() and 0xFF)
+                        ((raw - 1200) / 100).coerceIn(-3, 3)
+                    }
+                    _budsState.value = _budsState.value.copy(customEqGains = parsedGains)
+                }
+            }
+            OneMoreProtocol.CMD_FIND_RING -> {
+                val l = (p[0].toInt() and 0xFF) != 0
+                val r = p.size > 1 && (p[1].toInt() and 0xFF) != 0
+                _budsState.value = _budsState.value.copy(hardwareFindActive = l || r)
+            }
+        }
+    }
+
+    private fun handleIncomingEarFunPacket(pkg: EarFunProtocol.Packet) {
+        when (pkg) {
+            is EarFunProtocol.Packet.Qcc -> {
+                val p = pkg.payload
+                if (p.isEmpty()) return
+                val v = p[0].toInt() and 0xFF
+                when (pkg.cid) {
+                    EarFunProtocol.QCC_BAT_LEFT -> if (v in 0..100) {
+                        updateBatteryState(listOf(BudsProtocol.BatteryInfo(ComponentRole.LEFT_EAR, v, false)), isSnapshot = false)
+                    }
+                    EarFunProtocol.QCC_BAT_RIGHT -> if (v in 0..100) {
+                        updateBatteryState(listOf(BudsProtocol.BatteryInfo(ComponentRole.RIGHT_EAR, v, false)), isSnapshot = false)
+                    }
+                    EarFunProtocol.QCC_BAT_BOX -> {
+                        val lvl = v and 0x7F
+                        val chg = (v and 0x80) != 0
+                        if (lvl in 0..100) {
+                            updateBatteryState(listOf(BudsProtocol.BatteryInfo(ComponentRole.CASE, lvl, chg)), isSnapshot = false)
+                        }
+                    }
+                    EarFunProtocol.QCC_ANC_GET -> {
+                        val mode = when (v) {
+                            1, 3, 4 -> AncMode.NOISE_REDUCTION
+                            2 -> AncMode.TRANSPARENCY
+                            else -> AncMode.OFF
+                        }
+                        _budsState.value = _budsState.value.copy(ancMode = mode)
+                    }
+                    EarFunProtocol.QCC_GAME_GET -> _budsState.value = _budsState.value.copy(gameMode = (v != 0))
+                    EarFunProtocol.QCC_DUAL_GET -> _budsState.value = _budsState.value.copy(dualConnection = (v != 0))
+                }
+            }
+            is EarFunProtocol.Packet.Ef -> {
+                val p = pkg.payload
+                if (p.isEmpty()) return
+                val v = p[0].toInt() and 0xFF
+                when (pkg.cmd) {
+                    EarFunProtocol.EF_BATTERY_GET -> {
+                        val l = p[0].toInt() and 0xFF
+                        val r = if (p.size > 1) p[1].toInt() and 0xFF else -1
+                        val list = buildList {
+                            if (l in 0..100) add(BudsProtocol.BatteryInfo(ComponentRole.LEFT_EAR, l, false))
+                            if (!activeModel.isSingleBatteryHeadset && r in 0..100) {
+                                add(BudsProtocol.BatteryInfo(ComponentRole.RIGHT_EAR, r, false))
+                            }
+                        }
+                        if (list.isNotEmpty()) updateBatteryState(list, isSnapshot = false)
+                    }
+                    EarFunProtocol.EF_BOX_GET -> if (v in 0..100) {
+                        updateBatteryState(listOf(BudsProtocol.BatteryInfo(ComponentRole.CASE, v, false)), isSnapshot = false)
+                    }
+                    EarFunProtocol.EF_CHARGING_GET -> {
+                        val lChg = (v and 2) != 0
+                        val rChg = (v and 8) != 0
+                        val cur = _budsState.value
+                        _budsState.value = cur.copy(
+                            leftBattery = cur.leftBattery.copy(isCharging = lChg),
+                            rightBattery = cur.rightBattery.copy(isCharging = rChg)
+                        )
+                    }
+                    EarFunProtocol.EF_ANC_GET -> {
+                        val mode = when (v) {
+                            2 -> AncMode.TRANSPARENCY
+                            3, 4, 5 -> AncMode.NOISE_REDUCTION
+                            else -> AncMode.OFF
+                        }
+                        _budsState.value = _budsState.value.copy(ancMode = mode)
+                    }
+                    EarFunProtocol.EF_GAME_GET -> _budsState.value = _budsState.value.copy(gameMode = (v == 2))
+                    EarFunProtocol.EF_DUAL_GET -> _budsState.value = _budsState.value.copy(dualConnection = (v == 2))
+                    EarFunProtocol.EF_SPATIAL_GET -> _budsState.value = _budsState.value.copy(spatialAudio = (v == 2))
+                }
+            }
+        }
+    }
+
+    private fun handleIncomingTozoBytes(raw: ByteArray) {
+        val pkt = TozoProtocol.parseNotification(raw) ?: return
+        val p = pkt.payload
+        when (pkt.paramId) {
+            TozoProtocol.PARAM_BATTERY -> if (p.size >= 2) {
+                val l = p[0].toInt() and 0xFF
+                val r = p[1].toInt() and 0xFF
+                val bats = buildList {
+                    if (l in 0..100) add(BudsProtocol.BatteryInfo(ComponentRole.LEFT_EAR, l, false))
+                    if (r in 0..100) add(BudsProtocol.BatteryInfo(ComponentRole.RIGHT_EAR, r, false))
+                }
+                if (bats.isNotEmpty()) updateBatteryState(bats, isSnapshot = true)
+            }
+            TozoProtocol.PARAM_GAME_MODE -> if (p.isNotEmpty()) {
+                _budsState.value = _budsState.value.copy(gameMode = (p[0].toInt() and 0xFF) == 1)
+            }
+            TozoProtocol.PARAM_ANC_MODE -> if (p.isNotEmpty()) {
+                val mode = when (p[0].toInt() and 0xFF) {
+                    1 -> AncMode.NOISE_REDUCTION
+                    2 -> AncMode.TRANSPARENCY
+                    else -> AncMode.OFF
+                }
+                _budsState.value = _budsState.value.copy(ancMode = mode)
+            }
+            TozoProtocol.PARAM_WEAR_DETECTION -> if (p.isNotEmpty()) {
+                _budsState.value = _budsState.value.copy(autoPlayPause = (p[0].toInt() and 0xFF) == 1)
+            }
+            TozoProtocol.PARAM_MULTIPOINT -> if (p.isNotEmpty()) {
+                _budsState.value = _budsState.value.copy(dualConnection = (p[0].toInt() and 0xFF) == 1)
+            }
+            TozoProtocol.PARAM_LDAC -> if (p.isNotEmpty()) {
+                _budsState.value = _budsState.value.copy(highQualityAudio = (p[0].toInt() and 0xFF) == 1)
+            }
+            TozoProtocol.PARAM_EQ -> if (p.size >= 10) {
+                val gainsDb = (0 until 10).map { i ->
+                    val rawVal = (p[i].toInt() and 0xFF).coerceIn(0, 50)
+                    ((rawVal - 50) / 10).coerceIn(-5, 0)
+                }
+                _budsState.value = _budsState.value.copy(customEqGains = gainsDb)
             }
         }
     }

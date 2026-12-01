@@ -6,9 +6,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import uwu.realness.gitveu.R
+import uwu.realness.gitveu.audio.AutoEqCatalog
 import uwu.realness.gitveu.audio.EqTransferCodec
 import uwu.realness.gitveu.audio.FindBudsChannel
 import uwu.realness.gitveu.protocol.BudsProtocol
@@ -82,6 +86,7 @@ fun CustomEqEditorSheet(
         )
     }
     var showImportCodeDialog by remember { mutableStateOf(false) }
+    var showAutoEqCatalogDialog by remember { mutableStateOf(false) }
 
     fun applyImportedEq(rawText: String, fallbackName: String? = null) {
         val imported = EqTransferCodec.importFromText(rawText, spec, fallbackName)
@@ -300,6 +305,27 @@ fun CustomEqEditorSheet(
                 }
             }
 
+            // Built-in AutoEQ Catalog button (38 offline curated + GitHub AutoEq database search)
+            FilledTonalButton(
+                onClick = { showAutoEqCatalogDialog = true },
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.eq_btn_autoeq_catalog),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+
             // Action buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -348,6 +374,217 @@ fun CustomEqEditorSheet(
             onDismiss = { showImportCodeDialog = false }
         )
     }
+
+    if (showAutoEqCatalogDialog) {
+        AutoEqCatalogDialog(
+            onSelectGraphicEq = { modelName, rawGraphicEq ->
+                showAutoEqCatalogDialog = false
+                applyImportedEq(rawGraphicEq, fallbackName = modelName)
+            },
+            onDismiss = { showAutoEqCatalogDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun AutoEqCatalogDialog(
+    onSelectGraphicEq: (modelName: String, rawGraphicEq: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var onlineEntries by remember { mutableStateOf<List<AutoEqCatalog.Entry>?>(null) }
+    var isLoadingIndex by remember { mutableStateOf(false) }
+    var fetchingEntryName by remember { mutableStateOf<String?>(null) }
+    var onlineError by remember { mutableStateOf<String?>(null) }
+
+    val allEntries = remember(onlineEntries) {
+        if (onlineEntries == null) AutoEqCatalog.builtInEntries
+        else AutoEqCatalog.builtInEntries + onlineEntries!!
+    }
+    val filteredEntries = remember(allEntries, query) {
+        val q = query.trim().lowercase()
+        val list = if (q.isEmpty()) allEntries
+        else allEntries.filter {
+            it.name.lowercase().contains(q) || it.source.lowercase().contains(q)
+        }
+        list.take(120)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.LibraryMusic,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.autoeq_catalog_title),
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(stringResource(R.string.autoeq_search_hint)) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (onlineEntries == null) {
+                    FilledTonalButton(
+                        onClick = {
+                            if (isLoadingIndex) return@FilledTonalButton
+                            isLoadingIndex = true
+                            onlineError = null
+                            scope.launch {
+                                val res = AutoEqCatalog.loadOnlineIndex()
+                                isLoadingIndex = false
+                                res.onSuccess { list -> onlineEntries = list }
+                                    .onFailure { err -> onlineError = err.message ?: "Error" }
+                            }
+                        },
+                        enabled = !isLoadingIndex,
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isLoadingIndex) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.autoeq_loading_github))
+                        } else {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.autoeq_load_github_db))
+                        }
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.autoeq_github_loaded_count, onlineEntries!!.size),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                if (onlineError != null) {
+                    Text(
+                        text = stringResource(R.string.autoeq_fetch_error, onlineError!!),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 300.dp)
+                ) {
+                    if (filteredEntries.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = stringResource(R.string.autoeq_no_results),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(filteredEntries, key = { "${it.name}|${it.repoRelPath ?: it.source}" }) { entry ->
+                                val isFetchingThis = fetchingEntryName == entry.name
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = fetchingEntryName == null) {
+                                            val inlineEq = entry.graphicEq
+                                            if (inlineEq != null) {
+                                                onSelectGraphicEq(entry.name, inlineEq)
+                                            } else {
+                                                fetchingEntryName = entry.name
+                                                scope.launch {
+                                                    val res = AutoEqCatalog.fetchOnlineGraphicEq(entry)
+                                                    fetchingEntryName = null
+                                                    res.onSuccess { text -> onSelectGraphicEq(entry.name, text) }
+                                                        .onFailure { err ->
+                                                            Toast.makeText(
+                                                                context,
+                                                                context.getString(R.string.autoeq_fetch_error, err.message ?: "Error"),
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                }
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(
+                                                text = entry.name,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = entry.source,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isFetchingThis) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Icon(
+                                                imageVector = if (entry.isBuiltIn) Icons.Rounded.GraphicEq else Icons.Rounded.CloudDownload,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.close))
+            }
+        },
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    )
 }
 
 @Composable

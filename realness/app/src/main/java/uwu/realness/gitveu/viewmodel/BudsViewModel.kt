@@ -7,17 +7,27 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import uwu.realness.gitveu.BuildConfig
 import uwu.realness.gitveu.R
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import uwu.realness.gitveu.RealnessApp
 import uwu.realness.gitveu.audio.FindBudsChannel
 import uwu.realness.gitveu.audio.FindBudsPlayer
@@ -172,6 +182,22 @@ class BudsViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeCodec = MutableStateFlow<ActiveCodecInfo?>(null)
     val activeCodec: StateFlow<ActiveCodecInfo?> = _activeCodec.asStateFlow()
 
+    // Android system Mono Audio state ("master_mono" 0/1)
+    private val _monoAudioEnabled = MutableStateFlow(readSystemMonoAudio())
+    val monoAudioEnabled: StateFlow<Boolean> = _monoAudioEnabled.asStateFlow()
+
+    private val monoAudioObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            _monoAudioEnabled.value = readSystemMonoAudio()
+        }
+    }
+
+    private fun readSystemMonoAudio(): Boolean = try {
+        Settings.System.getInt(getApplication<Application>().contentResolver, "master_mono", 0) == 1
+    } catch (_: Throwable) {
+        false
+    }
+
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
@@ -309,6 +335,14 @@ class BudsViewModel(application: Application) : AndroidViewModel(application) {
         try {
             bluetoothAdapter?.getProfileProxy(application, profileListener, BluetoothProfile.A2DP)
         } catch (_: Exception) {}
+
+        try {
+            application.contentResolver.registerContentObserver(
+                Settings.System.getUriFor("master_mono"),
+                false,
+                monoAudioObserver
+            )
+        } catch (_: Throwable) {}
 
         viewModelScope.launch {
             bleManager.logFlow.collect { newLog ->
@@ -918,6 +952,70 @@ class BudsViewModel(application: Application) : AndroidViewModel(application) {
         _recentLogs.value = emptyList()
     }
 
+    fun canWriteSystemSettings(): Boolean = try {
+        Settings.System.canWrite(getApplication())
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun refreshMonoAudio() {
+        _monoAudioEnabled.value = readSystemMonoAudio()
+    }
+
+    /**
+     * Toggles Android system Mono Audio (`master_mono` 0/1).
+     * Returns true if toggled successfully, or false when WRITE_SETTINGS permission must be granted.
+     */
+    fun toggleMonoAudio(): Boolean {
+        val ctx = getApplication<Application>()
+        if (!Settings.System.canWrite(ctx)) return false
+        val target = !readSystemMonoAudio()
+        return try {
+            val ok = Settings.System.putInt(ctx.contentResolver, "master_mono", if (target) 1 else 0)
+            if (ok) _monoAudioEnabled.value = target
+            ok
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Generates a complete diagnostics profile (.txt) containing SDP UUIDs, GATT tables,
+     * BLE ManufacturerData/ServiceData captures, A2DP codec info, and recent protocol logs.
+     */
+    fun buildDiagnosticsShareIntent(chooserTitle: String): Intent? {
+        return try {
+            val ctx = getApplication<Application>()
+            val codecInfo = _activeCodec.value
+            val codecLabel = codecInfo?.let {
+                listOfNotNull(it.codecName, it.sampleRateLabel, it.bitrateLabel).joinToString(" · ")
+            }
+            val report = bleManager.buildDiagnosticsReport(
+                appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                manualModelOverride = _manualModelOverride.value,
+                activeCodecLabel = codecLabel,
+                recentLogs = _recentLogs.value
+            )
+            val dir = File(ctx.cacheDir, "diagnostics").apply { mkdirs() }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val outFile = File(dir, "realness-diagnostics-$stamp.txt")
+            outFile.writeText(report, Charsets.UTF_8)
+
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "realness diagnostics ($stamp)")
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Intent.createChooser(sendIntent, chooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun refreshAll() {
         if (usbManager.connected.value) {
             usbManager.refreshNow()
@@ -953,6 +1051,7 @@ class BudsViewModel(application: Application) : AndroidViewModel(application) {
         stopFindBuds()
         findBudsPlayer.release()
         try {
+            getApplication<Application>().contentResolver.unregisterContentObserver(monoAudioObserver)
             getApplication<Application>().unregisterReceiver(bluetoothReceiver)
             getApplication<Application>().unregisterReceiver(usbReceiver)
             a2dpProfile?.let { bluetoothAdapter?.closeProfileProxy(BluetoothProfile.A2DP, it) }

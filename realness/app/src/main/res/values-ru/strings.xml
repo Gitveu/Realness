@@ -345,4 +345,21 @@
     <string name="update_install_now">Установить</string>
     <string name="update_later">Позже</string>
     <string name="update_install_perm_toast">Разрешите установку обновлений для realness и нажмите «Установить» ещё раз.</string>
+
+    <!-- Fast Pair, Mono Audio, AutoEQ Catalog & Diagnostics -->
+    <string name="badge_fast_pair">Fast Pair</string>
+    <string name="mono_audio_on">Моно ВКЛ</string>
+    <string name="mono_audio_off">Моно</string>
+    <string name="mono_audio_perm_toast">Разрешите изменение системных настроек для переключения моно в 1 клик.</string>
+    <string name="diagnostics_export_btn">Экспорт диагностики</string>
+    <string name="diagnostics_share_title">Поделиться профилем диагностики realness</string>
+    <string name="diagnostics_export_error">Не удалось создать отчёт диагностики</string>
+    <string name="eq_btn_autoeq_catalog">Каталог AutoEQ (38+ / GitHub)</string>
+    <string name="autoeq_catalog_title">Каталог AutoEQ</string>
+    <string name="autoeq_search_hint">Поиск модели наушников…</string>
+    <string name="autoeq_load_github_db">Поиск по всей базе AutoEq на GitHub (4000+)</string>
+    <string name="autoeq_loading_github">Загрузка индекса AutoEq с GitHub…</string>
+    <string name="autoeq_github_loaded_count">Загружено профилей AutoEq с GitHub: %d</string>
+    <string name="autoeq_fetch_error">Ошибка загрузки AutoEq: %s</string>
+    <string name="autoeq_no_results">Подходящих моделей не найдено</string>
 </resources>

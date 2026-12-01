@@ -345,4 +345,21 @@
     <string name="update_install_now">Install</string>
     <string name="update_later">Later</string>
     <string name="update_install_perm_toast">Allow installing updates from realness, then tap Install again.</string>
+
+    <!-- Fast Pair, Mono Audio, AutoEQ Catalog & Diagnostics -->
+    <string name="badge_fast_pair">Fast Pair</string>
+    <string name="mono_audio_on">Mono ON</string>
+    <string name="mono_audio_off">Mono</string>
+    <string name="mono_audio_perm_toast">Grant Modify system settings permission to toggle Mono Audio in 1 tap.</string>
+    <string name="diagnostics_export_btn">Export diagnostics</string>
+    <string name="diagnostics_share_title">Share realness diagnostics profile</string>
+    <string name="diagnostics_export_error">Failed to generate diagnostics report</string>
+    <string name="eq_btn_autoeq_catalog">AutoEQ Catalog (38+ / GitHub)</string>
+    <string name="autoeq_catalog_title">AutoEQ Catalog</string>
+    <string name="autoeq_search_hint">Search headphone model…</string>
+    <string name="autoeq_load_github_db">Search full GitHub AutoEq (4000+)</string>
+    <string name="autoeq_loading_github">Loading GitHub AutoEq index…</string>
+    <string name="autoeq_github_loaded_count">%d GitHub AutoEq profiles loaded</string>
+    <string name="autoeq_fetch_error">AutoEq fetch error: %s</string>
+    <string name="autoeq_no_results">No matching headphones found</string>
 </resources>

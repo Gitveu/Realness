@@ -99,6 +99,10 @@ object BudsProtocol {
         QCY_GATT,
         BASEUS_GATT,
         MOONDROP_GAIA,
+        MARSHALL_GATT,
+        ONEMORE_SPP,
+        EARFUN_SPP,
+        TOZO_GATT,
         BT_STANDARD
     }
 
@@ -121,6 +125,10 @@ object BudsProtocol {
         JABRA("Jabra"),
         GOOGLE("Google Pixel Buds"),
         JBL("JBL"),
+        MARSHALL("Marshall"),
+        ONEMORE("1MORE"),
+        EARFUN("EarFun"),
+        TOZO("TOZO"),
         EDIFIER("Edifier"),
         MOONDROP("Moondrop"),
         QCY("QCY"),
@@ -355,6 +363,32 @@ object BudsProtocol {
         BASEUS_BP1_ULTRA(ProtocolFamily.BASEUS_GATT, Brand.BASEUS, "Baseus Bass BP1 Ultra"),
         BASEUS_OVER_EAR(ProtocolFamily.BASEUS_GATT, Brand.BASEUS, "Baseus Bowie H1 / H1i / D05"),
 
+        // Marshall / Zound Industries BLE GATT (c0ffee-audio/marshall-protocol)
+        MARSHALL_MOTIF_II(ProtocolFamily.MARSHALL_GATT, Brand.MARSHALL, "Marshall Motif II ANC"),
+        MARSHALL_MONITOR(ProtocolFamily.MARSHALL_GATT, Brand.MARSHALL, "Marshall Monitor II / III ANC"),
+        MARSHALL_MAJOR(ProtocolFamily.MARSHALL_GATT, Brand.MARSHALL, "Marshall Major IV / V"),
+        MARSHALL_MINOR(ProtocolFamily.MARSHALL_GATT, Brand.MARSHALL, "Marshall Minor III / IV"),
+
+        // 1MORE SPP (Omega-Destroyer/PairFree)
+        ONEMORE_EVO(ProtocolFamily.ONEMORE_SPP, Brand.ONEMORE, "1MORE EVO"),
+        ONEMORE_AERO(ProtocolFamily.ONEMORE_SPP, Brand.ONEMORE, "1MORE Aero"),
+        ONEMORE_COMFOBUDS(ProtocolFamily.ONEMORE_SPP, Brand.ONEMORE, "1MORE ComfoBuds Pro / Mini / 2"),
+        ONEMORE_PISTONBUDS(ProtocolFamily.ONEMORE_SPP, Brand.ONEMORE, "1MORE PistonBuds Pro / Q30"),
+        ONEMORE_SONOFLOW(ProtocolFamily.ONEMORE_SPP, Brand.ONEMORE, "1MORE SonoFlow / HQ Series"),
+        ONEMORE_FIT(ProtocolFamily.ONEMORE_SPP, Brand.ONEMORE, "1MORE Fit / S-Series"),
+
+        // EarFun SPP (ChuiFeng-wind/EarKit + PairFree)
+        EARFUN_AIR_PRO_QCC(ProtocolFamily.EARFUN_SPP, Brand.EARFUN, "EarFun Air Pro 3 / 4 / 4+ / 5"),
+        EARFUN_FREE_PRO_3(ProtocolFamily.EARFUN_SPP, Brand.EARFUN, "EarFun Free Pro 3 / Air S / Free 2S"),
+        EARFUN_WAVE_PRO_X(ProtocolFamily.EARFUN_SPP, Brand.EARFUN, "EarFun Wave Pro X"),
+        EARFUN_AIR_2_NC(ProtocolFamily.EARFUN_SPP, Brand.EARFUN, "EarFun Air 2 NC / Air Pro 4i"),
+        EARFUN_AIR_LIFE(ProtocolFamily.EARFUN_SPP, Brand.EARFUN, "EarFun Air Life / Clip / OpenJump"),
+        EARFUN_WAVE_LIFE(ProtocolFamily.EARFUN_SPP, Brand.EARFUN, "EarFun Wave Life / Tune Pro"),
+
+        // TOZO BLE GATT (GabriWar/tozo-control)
+        TOZO_NC(ProtocolFamily.TOZO_GATT, Brand.TOZO, "TOZO NC2 / NC7 / NC9 / Golden X1"),
+        TOZO_T10(ProtocolFamily.TOZO_GATT, Brand.TOZO, "TOZO T10 / T6 / A1"),
+
         // Logitech G Gaming Headsets (USB-OTG Lightspeed HID + G435 Bluetooth)
         LOGITECH_G733(ProtocolFamily.LOGITECH_HID, Brand.LOGITECH, "Logitech G733 LIGHTSPEED"),
         LOGITECH_G435(ProtocolFamily.LOGITECH_HID, Brand.LOGITECH, "Logitech G435 LIGHTSPEED / BT"),
@@ -377,6 +411,12 @@ object BudsProtocol {
         val isJabra: Boolean get() = protocolFamily == ProtocolFamily.JABRA_SPP
         val isPixelBuds: Boolean get() = protocolFamily == ProtocolFamily.PIXEL_BUDS_SPP
         val isJbl: Boolean get() = protocolFamily == ProtocolFamily.JBL_GATT
+        val isMarshall: Boolean get() = protocolFamily == ProtocolFamily.MARSHALL_GATT
+        val isOneMore: Boolean get() = protocolFamily == ProtocolFamily.ONEMORE_SPP
+        val isEarFun: Boolean get() = protocolFamily == ProtocolFamily.EARFUN_SPP
+        val isEarFunQcc: Boolean get() = this in setOf(EARFUN_AIR_PRO_QCC, EARFUN_FREE_PRO_3, EARFUN_WAVE_PRO_X)
+        val isEarFunEf: Boolean get() = isEarFun && !isEarFunQcc
+        val isTozo: Boolean get() = protocolFamily == ProtocolFamily.TOZO_GATT
         val isLogitech: Boolean get() = protocolFamily == ProtocolFamily.LOGITECH_HID
         val isAirPods: Boolean get() = protocolFamily == ProtocolFamily.AIRPODS_BLE_BEACON
         val isAirohaReplica: Boolean get() = protocolFamily == ProtocolFamily.AIROHA_RACE
@@ -395,7 +435,8 @@ object BudsProtocol {
                 HUAWEI_FREEBUDS_STUDIO, HUAWEI_FREELACE_PRO, HUAWEI_FREELACE_PRO_2,
                 SONY_WH_1000XM5, SONY_ULT_CH, BOSE_QC_ULTRA_HEADPHONES, BOSE_QC_45_35, BOSE_NC_700,
                 SOUNDCORE_SPACE_Q45, SOUNDCORE_LIFE_Q30, SENNHEISER_MOMENTUM_4, SENNHEISER_ACCENTUM,
-                AIRPODS_MAX, BEATS_OVER_EAR, EDIFIER_OVER_EAR, QCY_OVER_EAR, BASEUS_OVER_EAR
+                AIRPODS_MAX, BEATS_OVER_EAR, EDIFIER_OVER_EAR, QCY_OVER_EAR, BASEUS_OVER_EAR,
+                MARSHALL_MONITOR, MARSHALL_MAJOR, ONEMORE_SONOFLOW, EARFUN_WAVE_PRO_X, EARFUN_WAVE_LIFE
             )
 
         val prefersHuaweiPrivateUuid: Boolean
@@ -425,6 +466,10 @@ object BudsProtocol {
                 isBose -> this != BOSE_SPORT_OPEN
                 isXiaomi -> this !in setOf(XIAOMI_REDMI_BUDS_4_ACTIVE, XIAOMI_REDMI_BUDS_6_ACTIVE, XIAOMI_REDMI_BUDS_8_ACTIVE)
                 isPixelBuds -> this != PIXEL_BUDS_A
+                isMarshall -> this !in setOf(MARSHALL_MAJOR, MARSHALL_MINOR)
+                isOneMore -> this != ONEMORE_FIT
+                isEarFun -> this != EARFUN_AIR_LIFE
+                isTozo -> this == TOZO_NC
                 else -> true
             }
 
@@ -465,7 +510,8 @@ object BudsProtocol {
             get() = when {
                 !isSupported || isLogitech || isAirPods || isGenericBluetooth -> false
                 isRealme || isHonorChoice || isNothing || isGalaxy || isSony || isXiaomi || isJbl ||
-                    isEdifier || isBaseus || isMoondrop || isHuilianReplica || isJieliReplica -> true
+                    isEdifier || isBaseus || isMoondrop || isMarshall || isOneMore || isEarFunEf || isTozo ||
+                    isHuilianReplica || isJieliReplica -> true
                 isHuawei -> this in setOf(
                     HUAWEI_FREEBUDS_5I, HUAWEI_FREEBUDS_6I, HUAWEI_FREEBUDS_PRO_2,
                     HUAWEI_FREEBUDS_PRO_3, HUAWEI_FREEBUDS_PRO_5, HUAWEI_FREECLIP,
@@ -522,12 +568,13 @@ object BudsProtocol {
             }
 
         val supportsSpatialAudio: Boolean
-            get() = isRealme || isSennheiser || isJbl || isQcy || supportsNothingSpatial ||
-                this in setOf(SOUNDCORE_LIBERTY_4_NC, SOUNDCORE_SPACE_Q45, SOUNDCORE_SPACE_A40, SOUNDCORE_GENERIC)
+            get() = isRealme || isSennheiser || isJbl || isQcy || isEarFunEf || supportsNothingSpatial ||
+                this in setOf(SOUNDCORE_LIBERTY_4_NC, SOUNDCORE_SPACE_Q45, SOUNDCORE_SPACE_A40, SOUNDCORE_GENERIC, ONEMORE_AERO, ONEMORE_EVO)
 
         val supportsGameMode: Boolean
             get() = isRealme || (isNothing && this != CMF_SPEAKER) || isSoundcore || isXiaomi ||
-                isEdifier || isSoundPeats || isQcy || isBaseus || isAirohaReplica || isHuilianReplica || isJieliReplica ||
+                isEdifier || isSoundPeats || isQcy || isBaseus || isOneMore || isEarFun || isTozo ||
+                isAirohaReplica || isHuilianReplica || isJieliReplica ||
                 (isGalaxy && this != GALAXY_BUDS) || this in setOf(
                 HUAWEI_FREEBUDS_5I, HUAWEI_FREEBUDS_6I, HUAWEI_FREEBUDS_PRO_3,
                 HUAWEI_FREEBUDS_PRO_5, HUAWEI_FREECLIP, HUAWEI_FREECLIP_2,
@@ -537,13 +584,15 @@ object BudsProtocol {
 
         val supportsCustomEq: Boolean
             get() = isRealme || (isNothing && this != CMF_SPEAKER) || isXiaomi || isSony || isBose || isSoundcore ||
-                isSennheiser || isPixelBuds || isSoundPeats || isJieliReplica || (isHuawei && supportsEq && this != HUAWEI_FREEBUDS_SE_2)
+                isSennheiser || isPixelBuds || isSoundPeats || isJieliReplica ||
+                (isOneMore && this != ONEMORE_FIT) || isEarFunEf || isTozo ||
+                (isHuawei && supportsEq && this != HUAWEI_FREEBUDS_SE_2)
 
         val supportsHardwareFindBuds: Boolean
-            get() = isRealme || (isNothing && this != CMF_SPEAKER) || isGalaxy || isJieliReplica
+            get() = isRealme || (isNothing && this != CMF_SPEAKER) || isGalaxy || isJieliReplica || isOneMore || isEarFun
 
         val supportsFirmwareRename: Boolean
-            get() = isBose || isHuilianReplica || isJieliReplica
+            get() = isBose || isMarshall || isHuilianReplica || isJieliReplica
 
         val supportsBassLevel: Boolean
             get() = isNothing && supportsDynamicAudio
@@ -608,11 +657,26 @@ object BudsProtocol {
                 defaultFreqs = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000),
                 minDb = -12, maxDb = 12, supportsMultipleProfiles = false
             )
+            isOneMore && this != ONEMORE_FIT -> CustomEqSpec(
+                bandLabels = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"),
+                defaultFreqs = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000),
+                minDb = -3, maxDb = 3, supportsMultipleProfiles = false
+            )
+            isEarFunEf -> CustomEqSpec(
+                bandLabels = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"),
+                defaultFreqs = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000),
+                minDb = -6, maxDb = 6, supportsMultipleProfiles = false
+            )
+            isTozo -> CustomEqSpec(
+                bandLabels = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"),
+                defaultFreqs = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000),
+                minDb = -5, maxDb = 0, supportsMultipleProfiles = false
+            )
             else -> null
         }
 
         val supportsHighQualityAudio: Boolean
-            get() = isSoundPeats || isQcy || this in setOf(
+            get() = isSoundPeats || isQcy || isOneMore || isTozo || this in setOf(
                 BUDS_T200, BUDS_T500_PRO, BUDS_AIR_5_PRO, BUDS_AIR_6, BUDS_AIR_6_PRO,
                 BUDS_AIR_7, BUDS_AIR_7_PRO, BUDS_AIR_8, BUDS_AIR_8_PRO,
                 ONEPLUS_BUDS_3, ONEPLUS_BUDS_4, ONEPLUS_BUDS_PRO_2, ONEPLUS_BUDS_PRO_3, ONEPLUS_BUDS_PRO_4,
@@ -649,13 +713,14 @@ object BudsProtocol {
                 GALAXY_BUDS_PRO, GALAXY_BUDS_2, GALAXY_BUDS_2_PRO, GALAXY_BUDS_FE,
                 GALAXY_BUDS_3, GALAXY_BUDS_3_PRO, GALAXY_BUDS_4,
                 XIAOMI_REDMI_BUDS_3_PRO, XIAOMI_REDMI_BUDS_5_PRO, XIAOMI_REDMI_BUDS_6_PRO, XIAOMI_REDMI_BUDS_8_ACTIVE, XIAOMI_BUDS_GENERIC
-            ) || isBose || isSoundcore || isPixelBuds || isSoundPeats
+            ) || isBose || isSoundcore || isPixelBuds || isSoundPeats || isOneMore || isEarFun || isTozo
 
         val supportsAutoPlayPause: Boolean
             get() = (isNothing && this !in setOf(
                 NOTHING_EAR_OPEN, NOTHING_HEADPHONE_A, CMF_BUDS_NEO, CMF_BUDS_2A,
                 CMF_NECKBAND_PRO, CMF_HEADPHONE_PRO, CMF_CLIP_PRO, CMF_SPEAKER
-            )) || isBose || isSoundcore || isSennheiser || isPixelBuds || isJbl || isSoundPeats || isQcy || isHuilianReplica || this in setOf(
+            )) || isBose || isSoundcore || isSennheiser || isPixelBuds || isJbl || isSoundPeats || isQcy ||
+                (isMarshall && this != MARSHALL_MINOR) || isOneMore || isTozo || isHuilianReplica || this in setOf(
                 BUDS_AIR_5_PRO, BUDS_AIR_6, BUDS_AIR_6_PRO, BUDS_AIR_7, BUDS_AIR_7_PRO, BUDS_AIR_8, BUDS_AIR_8_PRO,
                 ONEPLUS_BUDS_3, ONEPLUS_BUDS_4, ONEPLUS_BUDS_PRO, ONEPLUS_BUDS_PRO_2, ONEPLUS_BUDS_PRO_3, ONEPLUS_BUDS_PRO_4,
                 OPPO_ENCO_X, OPPO_ENCO_X2, OPPO_ENCO_X3, OPPO_ENCO_X4,
@@ -695,6 +760,48 @@ object BudsProtocol {
                 // 0. Logitech G733 / G435 (Bluetooth & USB product names)
                 if (n.contains("g435") || n.contains("logitech g435")) return LOGITECH_G435
                 if (n.contains("g733") || n.contains("logitech g733")) return LOGITECH_G733
+
+                // 0.4. Explicit brand prefixes that could otherwise collide with generic AirPods clone tokens ("air pro 3")
+                if (n.contains("earfun")) {
+                    return when {
+                        n.contains("wave pro x") -> EARFUN_WAVE_PRO_X
+                        n.contains("wave") || n.contains("tune pro") -> EARFUN_WAVE_LIFE
+                        n.contains("free pro 3") || n.contains("air s") || n.contains("free 2s") -> EARFUN_FREE_PRO_3
+                        n.contains("air pro 3") || n.contains("air pro 4+") || n.contains("air pro 5") ||
+                            (n.contains("air pro 4") && !n.contains("4i")) -> EARFUN_AIR_PRO_QCC
+                        n.contains("air 2 nc") || n.contains("air pro 4i") -> EARFUN_AIR_2_NC
+                        n.contains("air life") || n.contains("clip") || n.contains("openjump") -> EARFUN_AIR_LIFE
+                        else -> EARFUN_AIR_2_NC
+                    }
+                }
+                if (n.contains("marshall") || n.contains("motif ii") || n.contains("motif 2") ||
+                    n.contains("monitor ii") || n.contains("monitor iii") ||
+                    n.contains("major iv") || n.contains("major v") || n.contains("minor iii") || n.contains("minor iv")
+                ) {
+                    return when {
+                        n.contains("motif") -> MARSHALL_MOTIF_II
+                        n.contains("monitor") -> MARSHALL_MONITOR
+                        n.contains("major") -> MARSHALL_MAJOR
+                        n.contains("minor") -> MARSHALL_MINOR
+                        else -> MARSHALL_MOTIF_II
+                    }
+                }
+                if (n.contains("1more") || n.contains("sonoflow") || n.contains("comfobuds") || n.contains("pistonbuds")) {
+                    return when {
+                        n.contains("evo") -> ONEMORE_EVO
+                        n.contains("aero") -> ONEMORE_AERO
+                        n.contains("sonoflow") || n.contains("hq") -> ONEMORE_SONOFLOW
+                        n.contains("pistonbuds") -> ONEMORE_PISTONBUDS
+                        n.contains("fit") || n.contains("s31") || n.contains("s51") || n.contains("s70") -> ONEMORE_FIT
+                        else -> ONEMORE_COMFOBUDS
+                    }
+                }
+                if (n.startsWith("tozo") || n.contains("tozo ") || n.contains("tozo-")) {
+                    return when {
+                        n.contains("nc") || n.contains("golden") || n.contains("crystal") || n.contains("ht2") -> TOZO_NC
+                        else -> TOZO_T10
+                    }
+                }
 
                 // 0.5. Apple AirPods, Beats & Chinese AirPods Replicas (Airoha / Huilian StarFun / JL / WB)
                 if (n.contains("huilian") || n.contains("starfun") || n.contains("h2s") || n.contains("h3pro")) {
@@ -1239,6 +1346,8 @@ object BudsProtocol {
         val inactiveMinutes: Int? = null,
         // True when vendor protocol (e.g. JBL GATT / SPP) was unavailable and we fell back to standard BT HFP/BAS battery
         val isStandardBluetoothFallback: Boolean = false,
+        // True when Google Fast Pair (0xFE2C) BLE advertisement enriched battery telemetry
+        val fastPairActive: Boolean = false,
         // Passive AirPods / Beats / Replica BLE Proximity Pairing beacon & auto-probed replica chip controls
         val isPassiveBeaconMode: Boolean = false,
         val caseLidOpen: Boolean? = null,

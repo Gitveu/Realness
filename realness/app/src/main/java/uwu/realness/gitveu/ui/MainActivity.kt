@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
 
     private var pendingCdmRename: String? = null
     private var pendingEnablePopupAfterGrant: Boolean = false
+    private var pendingEnableMonoAfterGrant: Boolean = false
     private val systemStateRevision = mutableIntStateOf(0)
 
     private val cdmAssociationLauncher = registerForActivityResult(
@@ -222,6 +223,10 @@ class MainActivity : ComponentActivity() {
                             openOverlayPermissionSettings()
                         },
                         onOpenBatterySettings = { openBatteryOptimizationSettings() },
+                        onOpenWriteSettings = { enableMonoAfterGrant ->
+                            pendingEnableMonoAfterGrant = enableMonoAfterGrant
+                            openWriteSettingsPermission()
+                        },
                         onOpenUrl = { url -> openExternalUrl(url) },
                         onRequestCdmRename = { dev, name -> requestCompanionAssociationAndRename(dev, name) }
                     )
@@ -238,6 +243,13 @@ class MainActivity : ComponentActivity() {
             if (popupMgr.canDrawOverlays()) {
                 popupMgr.setEnabled(true)
                 Toast.makeText(this, getString(R.string.settings_popup_enabled_toast), Toast.LENGTH_SHORT).show()
+            }
+        }
+        viewModel.refreshMonoAudio()
+        if (pendingEnableMonoAfterGrant) {
+            pendingEnableMonoAfterGrant = false
+            if (viewModel.canWriteSystemSettings()) {
+                viewModel.toggleMonoAudio()
             }
         }
         systemStateRevision.intValue++
@@ -288,6 +300,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openWriteSettingsPermission() {
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        } catch (_: Throwable) {
+            openAppSettings()
+        }
+    }
+
     private fun openExternalUrl(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -313,6 +337,7 @@ fun MainScreen(
     onOpenSettings: () -> Unit,
     onOpenOverlaySettings: (enableAfterGrant: Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onOpenWriteSettings: (enableMonoAfterGrant: Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
     onRequestCdmRename: (BluetoothDevice, String) -> Unit
 ) {
@@ -337,7 +362,23 @@ fun MainScreen(
     val findVolumeProgress by viewModel.findVolumeProgress.collectAsState()
     val findChannel by viewModel.findChannel.collectAsState()
     val activeCodec by viewModel.activeCodec.collectAsState()
+    val monoAudioEnabled by viewModel.monoAudioEnabled.collectAsState()
     val updateCheckState by AppUpdater.checkState.collectAsState()
+
+    val exportDiagnosticsNow: () -> Unit = {
+        val shareIntent = viewModel.buildDiagnosticsShareIntent(
+            context.getString(R.string.diagnostics_share_title)
+        )
+        if (shareIntent != null) {
+            try {
+                context.startActivity(shareIntent)
+            } catch (_: Throwable) {
+                Toast.makeText(context, context.getString(R.string.diagnostics_export_error), Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, context.getString(R.string.diagnostics_export_error), Toast.LENGTH_SHORT).show()
+        }
+    }
 
     var selectedTouchSide by remember { mutableStateOf(TouchSide.LEFT) }
     var activeEditingGesture by remember { mutableStateOf<Pair<TouchSide, TouchGesture>?>(null) }
@@ -484,10 +525,13 @@ fun MainScreen(
 
                 // Unsupported connected Bluetooth audio device banner
                 if (deviceStatus == SystemDeviceStatus.UNSUPPORTED_DEVICE && unsupportedDeviceName != null) {
-                    UnsupportedDeviceCard(deviceName = unsupportedDeviceName!!)
+                    UnsupportedDeviceCard(
+                        deviceName = unsupportedDeviceName!!,
+                        onExportDiagnostics = exportDiagnosticsNow
+                    )
                 }
 
-                // Expressive Hero Device Card with Quick Actions (Find earbuds + Rename) & Active A2DP Codec
+                // Expressive Hero Device Card with Quick Actions (Find earbuds + Mono Audio + Rename) & Active A2DP Codec
                 StatusDeviceCard(
                     deviceStatus = deviceStatus,
                     connectionState = connectionState,
@@ -497,17 +541,33 @@ fun MainScreen(
                     manualModelOverride = manualModelOverride,
                     unsupportedDeviceName = unsupportedDeviceName,
                     activeCodec = activeCodec,
+                    fastPairActive = budsState.fastPairActive,
+                    monoAudioEnabled = monoAudioEnabled,
                     findIsPlaying = findIsPlaying || budsState.hardwareFindActive,
                     canRename = hasKnownDevice,
                     onRetryConnect = { viewModel.manualReconnect() },
                     onOpenFindBuds = { showFindBudsSheet = true },
+                    onToggleMonoAudio = {
+                        if (!viewModel.toggleMonoAudio()) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.mono_audio_perm_toast),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            onOpenWriteSettings(true)
+                        }
+                    },
                     onOpenRename = { showRenameDialog = true }
                 )
 
                 // Battery section
                 val isStandardBtMode = detectedModel.isGenericBluetooth || budsState.isStandardBluetoothFallback
+                val hasIndividualFastPairBatteries = budsState.fastPairActive && (
+                    (budsState.leftBattery.level in 0..100 && budsState.rightBattery.level in 0..100) ||
+                    budsState.caseBattery.level in 0..100
+                )
                 SectionHeader(title = stringResource(R.string.section_battery))
-                if (detectedModel.isSingleBatteryHeadset || isStandardBtMode) {
+                if ((detectedModel.isSingleBatteryHeadset || isStandardBtMode) && !hasIndividualFastPairBatteries) {
                     SingleHeadsetBatteryCard(
                         battery = budsState.leftBattery,
                         titleRes = if (isStandardBtMode) R.string.battery_overall else R.string.battery_headset,
@@ -795,10 +855,11 @@ fun MainScreen(
                 }
                 }
 
-                // Protocol Logs Console
+                // Protocol Logs Console & Diagnostics Export
                 LogsConsole(
                     logs = logs,
                     onClearLogs = { viewModel.clearLogs() },
+                    onExportDiagnostics = exportDiagnosticsNow,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1773,13 +1834,16 @@ fun UsbPermissionCard(deviceName: String, onGrant: () -> Unit) {
 }
 
 @Composable
-fun UnsupportedDeviceCard(deviceName: String) {
+fun UnsupportedDeviceCard(
+    deviceName: String,
+    onExportDiagnostics: () -> Unit
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.errorContainer,
         shape = RoundedCornerShape(24.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.Rounded.ErrorOutline,
@@ -1798,6 +1862,18 @@ fun UnsupportedDeviceCard(deviceName: String) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
             )
+            FilledTonalButton(
+                onClick = onExportDiagnostics,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.diagnostics_export_btn))
+            }
         }
     }
 }
@@ -1813,10 +1889,13 @@ fun StatusDeviceCard(
     manualModelOverride: BudsProtocol.BudsModel?,
     unsupportedDeviceName: String?,
     activeCodec: ActiveCodecInfo?,
+    fastPairActive: Boolean,
+    monoAudioEnabled: Boolean,
     findIsPlaying: Boolean,
     canRename: Boolean,
     onRetryConnect: () -> Unit,
     onOpenFindBuds: () -> Unit,
+    onToggleMonoAudio: () -> Unit,
     onOpenRename: () -> Unit
 ) {
     Surface(
@@ -1975,6 +2054,20 @@ fun StatusDeviceCard(
                             )
                         }
                     }
+
+                    if (fastPairActive) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = stringResource(R.string.badge_fast_pair),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1996,7 +2089,7 @@ fun StatusDeviceCard(
                 )
             }
 
-            // Expressive Quick Actions Row: Find My Earbuds (universal) + Rename
+            // Expressive Quick Actions Row: Find My Earbuds + 1-click Mono Audio + Rename
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2015,19 +2108,51 @@ fun StatusDeviceCard(
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = if (findIsPlaying) Icons.Rounded.StopCircle else Icons.Rounded.GraphicEq,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = stringResource(if (findIsPlaying) R.string.find_buds_playing_badge else R.string.find_buds_title),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onToggleMonoAudio,
+                    shape = CircleShape,
+                    colors = if (monoAudioEnabled) {
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(0.95f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Hearing,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(if (monoAudioEnabled) R.string.mono_audio_on else R.string.mono_audio_off),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
 
@@ -2039,19 +2164,20 @@ fun StatusDeviceCard(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             contentColor = MaterialTheme.colorScheme.onSurface
                         ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier.weight(0.85f)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.rename_action),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }
@@ -3700,6 +3826,7 @@ private fun UseTimeSideItem(
 fun LogsConsole(
     logs: List<String>,
     onClearLogs: () -> Unit,
+    onExportDiagnostics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isExpanded by remember { mutableStateOf(false) }
@@ -3750,6 +3877,18 @@ fun LogsConsole(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onExportDiagnostics,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = stringResource(R.string.diagnostics_export_btn),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
                     if (isExpanded) {
                         IconButton(
                             onClick = {
@@ -3845,6 +3984,21 @@ fun LogsConsole(
                                 }
                             }
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FilledTonalButton(
+                        onClick = onExportDiagnostics,
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.diagnostics_export_btn))
                     }
                 }
             }
