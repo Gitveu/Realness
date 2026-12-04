@@ -1,0 +1,81 @@
+name: Build Windows Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'realness-desktop/**'
+      - 'realness/app/build.gradle.kts'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read version from Gradle
+        id: ver
+        shell: pwsh
+        run: |
+          $gradle = Get-Content -Raw "realness/app/build.gradle.kts"
+          if ($gradle -match 'versionName\s*=\s*"([^"]+)"') {
+            $version = $Matches[1]
+          } else {
+            throw "Could not read versionName from realness/app/build.gradle.kts"
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved version: $version"
+
+      - name: Build realness-desktop (Release, .NET Framework 4.8)
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          dotnet build realness-desktop/RealnessDesktop.csproj `
+            -c Release `
+            -o dist-win `
+            -p:AssemblyName="realness $version" `
+            --nologo
+          Get-ChildItem dist-win -Filter "*.config" | Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem dist-win -Filter "*.pdb" | Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem dist-win | Select-Object Name, Length
+
+      - name: Smoke-test Windows executable
+        shell: pwsh
+        run: |
+          $exe = Join-Path "dist-win" "realness ${{ steps.ver.outputs.version }}.exe"
+          if (-not (Test-Path $exe)) { throw "Built executable not found: $exe" }
+          & $exe --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "Smoke test failed with exit code $LASTEXITCODE" }
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: realness-windows-exe
+          path: dist-win/*.exe
+
+      - name: Publish to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $tag = "v$version"
+          $exe = Join-Path "dist-win" "realness $version.exe"
+          $extraArgs = @()
+          if ($version -like "*-*") { $extraArgs += "--prerelease" }
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe --clobber
+          } else {
+            gh release create $tag $exe @extraArgs --title "realness $tag" --generate-notes
+            if ($LASTEXITCODE -ne 0) {
+              gh release upload $tag $exe --clobber
+            }
+          }

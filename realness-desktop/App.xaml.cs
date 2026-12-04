@@ -1,4 +1,5 @@
 using System.Windows;
+using RealnessDesktop.Audio;
 using RealnessDesktop.Transport;
 
 namespace RealnessDesktop;
@@ -16,6 +17,14 @@ public partial class App : System.Windows.Application
             bool enable = e.Args[2] == "1";
             var (ok, _, err) = WindowsBluetoothTransport.SetHandsFreeState(btAddr, enable);
             Shutdown(ok ? 0 : (int)(err == 0 ? 1 : err));
+            return;
+        }
+
+        // Built-in UAC elevation helper for restarting Windows Audio (Audiosrv) to apply Mono Audio immediately:
+        if (e.Args.Length == 1 && e.Args[0] == "--restart-audiosrv")
+        {
+            var (ok, _, err) = WindowsMonoAudio.RestartAudioService();
+            Shutdown(ok ? 0 : (err == 0 ? 1 : err));
             return;
         }
 

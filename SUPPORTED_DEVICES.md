@@ -2,7 +2,7 @@
 
 **English** | [Русский](SUPPORTED_DEVICES.ru.md)
 
-The list of supported devices is actively growing — **14 protocol families across 16 brands** are supported out of the box, covering all Android-compatible protocols from `realme Link`, [QuickBuds](https://github.com/spizganed/QuickBuds) (143 models), [OpenFreebuds](https://github.com/melianmiko/OpenFreebuds), [noctalia/honor-earbuds](https://github.com/noctalia-dev/community-plugins/tree/main/honor-earbuds), [swift-nothing-ear](https://github.com/bestK1ngArthur/swift-nothing-ear) (all 23 models), [omarchy-nothing-ear](https://github.com/r-witz/omarchy-nothing-ear), [kde-headphones](https://github.com/RodiAda/kde-headphones), [HeadsetControl](https://github.com/Sapd/HeadsetControl) / [HeadsetControl-G733-Tray](https://github.com/Spider19996/HeadsetControl-G733-Tray), and [g435-hub](https://github.com/minchiki/g435-hub). If your model isn't recognized automatically, you can select any compatible model/protocol manually in the **Model** side drawer (`☰`).
+The list of supported devices is actively growing — **22+ protocol families across 24 audio brands** are supported out of the box on both **Android** and **Windows Desktop**, covering protocols from `realme Link`, [QuickBuds](https://github.com/spizganed/QuickBuds) (143 models), [OpenFreebuds](https://github.com/melianmiko/OpenFreebuds), [noctalia/honor-earbuds](https://github.com/noctalia-dev/community-plugins/tree/main/honor-earbuds), [swift-nothing-ear](https://github.com/bestK1ngArthur/swift-nothing-ear) (all 23 models), [omarchy-nothing-ear](https://github.com/r-witz/omarchy-nothing-ear), [kde-headphones](https://github.com/RodiAda/kde-headphones), [HeadsetControl](https://github.com/Sapd/HeadsetControl) / [HeadsetControl-G733-Tray](https://github.com/Spider19996/HeadsetControl-G733-Tray), [g435-hub](https://github.com/minchiki/g435-hub), and Logitech Centurion (Logi Tune). If your model isn't recognized automatically, you can select any compatible model/protocol manually in the **Model** side drawer (`☰`).
 
 ---
 
@@ -157,7 +157,8 @@ RFCOMM SPP UUID: `25E97FF7-24CE-4C4C-8951-F764A708F7B5` — HDLC (`0x7E`, `0x7D`
 
 | Models | Features | Status |
 |---|---|---|
-| **Google Pixel Buds Pro / Pro 2 / A-Series / 2a** | Battery L/Case/R (`SubscribeBattery`), ANC / Off / Transparency (setting `11`), In-Ear Detection (setting `5`), Multipoint (setting `21`) | Added `[kde-headphones]` |
+| **Google Pixel Buds Pro 2** | Battery L/Case/R, ANC / Adaptive / Off / Transparency, Conversation Detection, In-Ear Detection, Touch Lock, Multipoint, Audio Balance, Hardware Mono, 5-band Custom EQ | Added `[kde-headphones]` |
+| **Google Pixel Buds Pro / A-Series / 2a** | Battery L/Case/R, ANC / Off / Transparency (Pro), In-Ear Detection, Touch Lock, Multipoint, 5-band Custom EQ | Added `[kde-headphones]` |
 
 ---
 
@@ -171,19 +172,37 @@ BLE GATT Service UUID: `65786365-6c70-6f69-6e74-2e636f6d0000` — frame `0xAA cm
 
 ---
 
-## 16. Logitech G Gaming Headsets (`USB-OTG HID` & Bluetooth)
-USB VID `0x046D` (`G733`: PIDs `0x0AB5`, `0x0AFE`, `0x0B1F`; `G435`: PID `0x0ACB` vendor FFC0 Report 6 + Bluetooth HFP/BLE BAS `0x180F`).  
-*Sources: [HeadsetControl](https://github.com/Sapd/HeadsetControl), [HeadsetControl-G733-Tray](https://github.com/Spider19996/HeadsetControl-G733-Tray), [g435-hub](https://github.com/minchiki/g435-hub).*
+## 16. Logitech G & Zone Vibe (`USB HID`, `Centurion SPP` & Bluetooth)
+USB VID `0x046D` (`G733`: PIDs `0x0AB5`, `0x0AFE`, `0x0B1F`; `G435`: PID `0x0ACB` vendor FFC0 Report 6 + Bluetooth HFP/BLE BAS `0x180F`; `Zone Vibe`: BT SPP `69745240-EC29-4899-A2A8-CF78FD214303` + USB Dongle PIDs `0x0A90`, `0x0AF0`, `0x0AEA..0x0AEF`, `0x0328`, `0x0AF7` via `Report 0x51 + CentBridge 0x0003`).  
+*Sources: [HeadsetControl](https://github.com/Sapd/HeadsetControl), [HeadsetControl-G733-Tray](https://github.com/Spider19996/HeadsetControl-G733-Tray), [g435-hub](https://github.com/minchiki/g435-hub), Logi Tune Centurion.*
 
 | Model | Features | Status |
 |---|---|---|
-| **Logitech G733 LIGHTSPEED** | USB-OTG HID++ 2.0: Battery voltage + calibrated % + hours left, Sidetone (`0–100%`), RGB Lights (strips + logo), Auto power-off (`0–90m`) | Added `[HeadsetControl]` |
-| **Logitech G435 LIGHTSPEED / Bluetooth** | USB-OTG 2.4 GHz dongle (`046D:0ACB` FFC0 bridge, 22-point Li-Po curve, smoothing, charging detection, hours left) + Bluetooth HFP & BLE Battery Service (`0x180F/0x2A19`) | Added `[g435-hub]` |
+| **Logitech G733 LIGHTSPEED** | USB HID++ 2.0: Battery voltage + calibrated % + hours left, Sidetone (`0–100%`), RGB Lights (strips + logo), Auto power-off (`0–90m`) | Added `[HeadsetControl]` |
+| **Logitech G435 LIGHTSPEED / Bluetooth** | USB 2.4 GHz dongle (`046D:0ACB` FFC0 bridge, 22-point Li-Po curve, smoothing, charging detection, hours left) + Bluetooth HFP & BLE Battery Service (`0x180F/0x2A19`) | Added `[g435-hub]` |
+| **Logitech Zone Vibe 100 / 125 / 130 / Wireless** | Centurion over Bluetooth SPP & USB Dongle (`0x51 + 0x0003`): Battery SOC (`0x0104`), 5-band Custom EQ & presets (`0x0201`, int8 `-128..127`), Sidetone (`0x0500 fn 3`), ANC (`0x0500 fn 5`), Auto Sleep (`0x0108`), Auto Answer (`0x060F`), Battery Protection (`0x0618`) | Added `[Centurion]` |
 
 ---
 
-### Technical Note: Apple AirPods / Beats
-In `kde-headphones`, Apple AirPods / Beats communicate over a raw **Bluetooth Classic BR/EDR L2CAP socket** (`AF_BLUETOOTH`, `BTPROTO_L2CAP`, `PSM 0x1001`, Apple AAP). Android's public SDK restricts `createL2capChannel()` exclusively to **BLE CoC** and blocks unrooted apps from opening raw BR/EDR L2CAP PSMs, so Apple AAP cannot be supported reliably on unrooted Android without root/system privileges.
+## 17. Edifier, SoundPEATS, 1MORE, EarFun, Marshall, TOZO (`SPP` & `BLE`)
+
+| Brand / Models | Protocol & Features | Status |
+|---|---|---|
+| **Edifier** (NeoBuds Pro / S / W820NB / TWS) | Edifier SPP: Battery, ANC / Ambient / Off, Game Mode, EQ | Added |
+| **SoundPEATS** (Air 4 Pro / Capsule3 Pro / Engine) | SoundPEATS SPP: Battery, ANC, Game Mode, EQ, In-Ear Detection | Added |
+| **1MORE** (EVO / Aero / SonoFlow / ComfoBuds) | 1MORE SPP: Battery, ANC / Transparency, EQ | Added |
+| **EarFun** (Air Pro 3 / 4 / Free Pro / Wave Pro) | EarFun QCC / EF SPP: Battery, ANC, Game Mode, EQ | Added |
+| **Marshall** (Motif II ANC / Minor IV / Major V / Monitor) | Marshall BLE / SPP: Battery, ANC, EQ | Added |
+| **TOZO** (Golden X1 / NC9 / T10 / Crystal Pods) | TOZO BLE GATT: Battery, ANC, EQ | Added |
+
+---
+
+## 18. Apple AirPods / Beats & Replicas (`BLE Beacon` + `Airoha / Huilian / JieLi`)
+
+| Models | Protocol & Features | Status |
+|---|---|---|
+| **Apple AirPods / Beats (Genuine)** | Passive BLE Proximity Pairing Beacon (Android): Battery L/Case/R + charging + case lid state (active AAP control requires raw BR/EDR L2CAP `PSM 0x1001`, blocked by unrooted Android SDK) | Added `[CAPod / MaterialPods]` |
+| **AirPods Replicas (Airoha AB1562/1565, Huilian, JieLi RCSP)** | Battery L/Case/R, ANC / Transparency / Off, In-Ear Detection, Game Mode | Added |
 
 ---
 

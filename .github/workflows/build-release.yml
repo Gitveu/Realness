@@ -1,4 +1,4 @@
-name: Build Release APKs
+name: Build Android Release
 
 on:
   workflow_dispatch:
@@ -6,7 +6,6 @@ on:
     branches: [main]
     paths:
       - 'realness/**'
-      - 'tiny-realness/**'
       - '.github/workflows/build-release.yml'
 
 permissions:
@@ -30,7 +29,7 @@ jobs:
 
       - name: Install Android 34 platform & build-tools
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
 
@@ -51,27 +50,16 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon || (sleep 10 && ./gradlew assembleRelease --no-daemon)
 
-      - name: Build realness-tiny (tinyapk-lab Release)
-        env:
-          REALNESS_KEYSTORE_PATH: ${{ github.workspace }}/realness-release.keystore
-          REALNESS_KEYSTORE_PASSWORD: ${{ secrets.REALNESS_KEYSTORE_PASSWORD }}
-          REALNESS_KEY_ALIAS: ${{ secrets.REALNESS_KEY_ALIAS }}
-          REALNESS_KEY_PASSWORD: ${{ secrets.REALNESS_KEY_PASSWORD }}
-        run: |
-          chmod +x tiny-realness/build.sh
-          ./tiny-realness/build.sh
-
-      - name: Collect APKs
+      - name: Collect APK
         run: |
           mkdir -p dist
           cp realness/app/build/outputs/apk/release/realness\ *.apk dist/
-          cp realness-tiny\ *.apk dist/
           ls -lh dist/
 
-      - name: Upload signed release APKs
+      - name: Upload signed Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: realness-release-apks
+          name: realness-android-apk
           path: dist/*.apk
 
       - name: Publish GitHub Release
@@ -90,5 +78,5 @@ jobs:
             gh release create "$TAG" dist/*.apk \
               $PRERELEASE_FLAG \
               --title "realness ${TAG}" \
-              --generate-notes
+              --generate-notes || gh release upload "$TAG" dist/*.apk --clobber
           fi

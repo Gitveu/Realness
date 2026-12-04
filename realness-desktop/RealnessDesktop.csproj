@@ -7,11 +7,11 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>realness 2.2-pre.2</AssemblyName>
+    <AssemblyName>realness 2.2</AssemblyName>
     <RootNamespace>RealnessDesktop</RootNamespace>
-    <Version>2.2.0.25</Version>
-    <AssemblyVersion>2.2.0.25</AssemblyVersion>
-    <FileVersion>2.2.0.25</FileVersion>
+    <Version>2.2.0.26</Version>
+    <AssemblyVersion>2.2.0.26</AssemblyVersion>
+    <FileVersion>2.2.0.26</FileVersion>
     <Product>realness</Product>
     <Company>Gitveu</Company>
     <Description>Open-source multi-brand Bluetooth &amp; USB headset companion for Windows</Description>

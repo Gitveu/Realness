@@ -690,7 +690,7 @@ public partial class MainWindow : Window
                           m.SupportsAutoOff || m.SupportsLogitechSidetone || m.SupportsRgbLights;
         FeaturesSection.Visibility = anyFeature ? Visibility.Visible : Visibility.Collapsed;
 
-        UseTimeSection.Visibility = m.Family == ProtocolFamily.RealmeTl ? Visibility.Visible : Visibility.Collapsed;
+        UseTimeSection.Visibility = Visibility.Collapsed;
     }
 
     private void RebuildCustomEqSliders(CustomEqSpec? spec)
@@ -885,13 +885,64 @@ public partial class MainWindow : Window
         _suppressEvents = false;
     }
 
-    private void ChkWinMono_Click(object sender, RoutedEventArgs e)
+    private async void ChkWinMono_Click(object sender, RoutedEventArgs e)
     {
         if (_suppressEvents) return;
         bool on = ChkWinMono.IsChecked == true;
-        bool ok = WindowsMonoAudio.SetEnabled(on);
-        AppendLog($"Windows Mono Audio -> {(on ? "ON" : "OFF")} (ok={ok})");
+        ChkWinMono.IsEnabled = false;
+
+        bool regOk = WindowsMonoAudio.SetRegistryState(on);
+        AppendLog($"Windows Mono Audio registry -> {(on ? "ON" : "OFF")} (ok={regOk}), restarting Audiosrv...");
+
+        bool applied = false;
+        if (regOk)
+        {
+            var (ok, needsElev, err) = await Task.Run(() => WindowsMonoAudio.RestartAudioService());
+            if (!ok && needsElev)
+            {
+                AppendLog("Audiosrv restart requires Administrator privileges — launching UAC helper...");
+                ok = await RunElevatedHelperAsync("--restart-audiosrv");
+            }
+            applied = ok;
+            if (!ok)
+            {
+                AppendLog($"Audiosrv restart failed/cancelled (err={err}); reverting registry.");
+                WindowsMonoAudio.SetRegistryState(!on);
+            }
+        }
+
+        AppendLog(applied
+            ? $"Windows Mono Audio -> {(on ? "ON" : "OFF")} applied."
+            : "Windows Mono Audio toggle cancelled or failed.");
+        ShowToast(applied
+            ? (on ? T("Моно-аудио Windows включено", "Windows Mono Audio enabled") : T("Моно-аудио Windows отключено (стерео)", "Windows Mono Audio disabled (stereo)"))
+            : T("Нужны права администратора для перезапуска звука Windows", "Admin privileges required to apply Windows Mono Audio"));
+
+        ChkWinMono.IsEnabled = true;
+        SyncWindowsMonoUi();
     }
+
+    private static Task<bool> RunElevatedHelperAsync(string arguments) => Task.Run(() =>
+    {
+        try
+        {
+            var exePath = Compat.CurrentExePath;
+            if (string.IsNullOrEmpty(exePath)) return false;
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = arguments,
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using var proc = Process.Start(psi);
+            if (proc == null) return false;
+            proc.WaitForExit();
+            return proc.ExitCode == 0;
+        }
+        catch { return false; }
+    });
 
     // ─── CONNECTION & POLLING ───────────────────────────────────────────────
 
@@ -1061,6 +1112,8 @@ public partial class MainWindow : Window
             _trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
         }
 
+        bool hasUseTime = s.LeftUseTimeMinutes is >= 0 || s.RightUseTimeMinutes is >= 0;
+        UseTimeSection.Visibility = hasUseTime ? Visibility.Visible : Visibility.Collapsed;
         string FmtMin(int? m) => m is >= 0 ? (m.Value >= 60 ? $"{m.Value / 60} {_t("ч", "h")} {m.Value % 60} {_t("м", "m")}" : $"{m.Value} {_t("м", "m")}") : "—";
         ValUseLeft.Text = FmtMin(s.LeftUseTimeMinutes);
         ValUseRight.Text = FmtMin(s.RightUseTimeMinutes);

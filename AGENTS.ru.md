@@ -2,8 +2,8 @@
 
 [English](AGENTS.md) | **Русский**
 
-Дата обновления: 2026-11-26  
-Актуальный релиз: `v1.9.7 (build 17)` — **14 семейств протоколов и 16 брендов** (`realness` в нативном Material 3 Expressive + виджеты Material You + `realness-tiny` в классическом компактном дизайне). Полный список моделей: [SUPPORTED_DEVICES.ru.md](SUPPORTED_DEVICES.ru.md).
+Дата обновления: 2026-12-05  
+Актуальный релиз: `v2.2 (build 26)` — **22+ семейств протоколов и 24 бренда** (`realness` для Android в нативном Material 3 Expressive + виджеты Material You и `realness-desktop` для Windows 10/11 в одном `.exe` ~270 КБ на `.NET Framework 4.8`). Полный список моделей: [SUPPORTED_DEVICES.ru.md](SUPPORTED_DEVICES.ru.md).
 
 ---
 
@@ -13,10 +13,12 @@
 - **Функциональные / UI / протокольные релизы:** формат `1.x` (например, `1.8`, `1.9`).
 - **Небольшие исправления / хотфиксы** (например, фикс выбора пресета эквалайзера, опечатка в байте протокола, мелкий фикс UI): формат `1.x.y` (например, `1.8.1`, `1.8.2`, `1.9.1`).
 - **`versionCode`:** ВСЕГДА монотонно увеличивается на `+1` при каждом релизе (`9 -> 10 -> 11`), в том числе для патчей `1.x.y`.
-- **Синхронизация обеих сборок:** `versionName` и `versionCode` всегда одинаковы в:
-  - `realness/app/build.gradle.kts`
-  - `tiny-realness/AndroidManifest.xml`
-- **Имена APK и GitHub Releases:** артефакты всегда называются `realness <versionName>.apk` и `realness-tiny <versionName>.apk`. Workflow `.github/workflows/build-release.yml` читает `versionName` из `realness/app/build.gradle.kts` и публикует релиз с тегом `v<versionName>` (одинаково работает для `1.x` и `1.x.y`).
+- **Синхронизация активных сборок:** `versionName` всегда одинаков в:
+  - `realness/app/build.gradle.kts` (`versionCode` + `versionName`)
+  - `realness-desktop/RealnessDesktop.csproj` (`AssemblyName` / `Version`) и `realness-desktop/Services/AppPersistenceAndUpdater.cs` (`CurrentVersion`)
+- **Артефакты и GitHub Releases:**
+  - `.github/workflows/build-release.yml` собирает подписанный `realness <versionName>.apk` (Android; сборка `realness-tiny` временно отключена в CI) и публикует/обновляет релиз `v<versionName>` (`--prerelease`, если `versionName` содержит `-`).
+  - `.github/workflows/build-windows.yml` собирает однофайловый `realness <versionName>.exe` на `windows-latest`, прогоняет `--smoke-test` и прикрепляет к тому же релизу `v<versionName>`.
 - **Коммиты только в документацию** (только `*.md`) НЕ требуют поднятия `versionName` / `versionCode` и не запускают `build-release.yml`.
 
 ### 1.2. Сборка, подпись и совместимость
@@ -191,4 +193,9 @@
 - **Logitech G733 / G435 (`LogitechProtocol` + `LogitechUsbManager`):**
   - **G733 (`046D:0AB5 / 0AFE / 0B1F`, USB-OTG HID++ 2.0):** 20-байтные кадры `[0x11, 0xFF, ...]`; батарея `0x08 0x0A` (BE мВ `resp[4..5]`, зарядка `resp[6]==0x03`, 8-точечная кривая G633/G733), Sidetone `0x07 0x1A <0..100>`, RGB-подсветка `0x04 0x3C` (полосы `0x01` + логотип `0x00`), автоотключение `0x07 0x21 <0..90>`.
   - **G435 (`046D:0ACB`, USB-OTG Vendor FFC0 Report 6 + Bluetooth):** Feature-отчёты `REPORT_ID=6` (`ENTER_BOOTLOADER 01 03` -> `GET_CONNECT 0xE3` -> `GET_MODE 0xE0` / `SET_MODE 0xE1 01` -> 3× `OTA GET_BATTERY 00 31` медиана -> `finally EXIT_BOOTLOADER 08 03`), 22-точечная кривая Li-Po + `G435BatteryEstimator` (сглаживание, определение зарядки, прогноз оставшихся часов). По Bluetooth: HFP `BluetoothDevice.getBatteryLevel()` + BLE Battery Service (`0x180F` / `0x2A19`).
-- **Apple AirPods / Beats:** в `kde-headphones` используется сырой BR/EDR L2CAP `PSM 0x1001`, который недоступен в Android SDK без root.
+- **Logitech Zone Vibe 100 / 125 / 130 / Wireless (`LogitechCenturionProtocol` — Bluetooth SPP и USB-донгл):**
+  - Bluetooth SPP UUID `69745240-EC29-4899-A2A8-CF78FD214303` (заголовок CPL `0x13`, `0xA0|len`, `CRC-16/MCRF4XX` LE `init=0xFFFF, poly=0x8408, xorout=0x0000`, ACK не требуется) и USB-донглы (`046D:0A90 / 0AF0 / 0AEA..0AEF / 0328 / 0AF7`, `Report 0x51 + CentBridge 0x0003`).
+  - Функции: обнаружение через Root `0x0000`, `BatterySOC 0x0104` (зарядка `1=SLOW_CHARGE, 2=FAST_CHARGE`), `EQSet 0x0201` (5 полос signed `int8 -128..127` + пресеты `hf3.b()`), `HeadsetAudio 0x0500` (`fn 3` Sidetone `0..10` / `-1` выкл, `fn 5` ANC `0..4`), `AutoSleep 0x0108`, `AutoAnswer 0x060F`, `BatteryProtection 0x0618`.
+- **Порт для Windows (`realness-desktop/`):**
+  - Однофайловый `.exe` ~270 КБ на `.NET Framework 4.8` WPF (без NuGet), 1:1 оливково-тёмный UI Material 3 Expressive, тёмное меню трея (`DarkTrayMenuRenderer`, пункты ANC по модели), автоподключение BT SPP / USB HID, переключатель Windows Hands-Free (`BluetoothSetServiceState` + UAC `--set-hfp`), переключатель Моно-аудио Windows (`AccessibilityMonoMixState` + UAC `--restart-audiosrv`), `LocalStateStore` (`%LocalAppData%\realness\state.ini`) и `DesktopAppUpdater` (GitHub Releases).
+- **Apple AirPods / Beats:** на Android поддерживается пассивный BLE Proximity Pairing маяк и активное управление репликами Airoha / Huilian / JieLi; оригинальный Apple AAP использует сырой BR/EDR L2CAP `PSM 0x1001`, недоступный в Android SDK без root.

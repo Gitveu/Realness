@@ -2,24 +2,25 @@
 
 **English** | [Русский](README.ru.md)
 
-Standalone open-source Android app (`uwu.realness.gitveu`) for direct Bluetooth & USB-OTG control of **16 audio brands across 14 protocol families** — no vendor companion apps, no accounts, no cloud services.
+Standalone open-source **Android** (`uwu.realness.gitveu`) and **Windows Desktop** (`realness-desktop`) companion app for direct Bluetooth & USB HID control of **24 audio brands across 22+ protocol families** — no vendor bloatware, no accounts, no cloud services.
 
-- **Latest release:** `v1.9.7 (build 17)` — `realness 1.9.7.apk` and `realness-tiny 1.9.7.apk`
+- **Latest release:** `v2.2 (build 26)` — `realness 2.2.apk` (Android) and `realness 2.2.exe` (Windows, ~270 KB single file)
 - **Supported models:** [SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md) ([Русский](SUPPORTED_DEVICES.ru.md))
 - **Technical & protocol reference:** [AGENTS.md](AGENTS.md) ([Русский](AGENTS.ru.md))
 
 ---
 
-## Two Editions
+## Editions
 
-| Edition | Package | Size | UI & Stack | Notes |
+| Edition | Platform | Size | UI & Stack | Notes |
 |---|---|---|---|---|
-| **realness** | `uwu.realness.gitveu` | ~1.7 MB | Kotlin, Jetpack Compose, native **Material 3 Expressive** (Material You dynamic color + 4×2 / 4×1 / 2×2 / 1×2 / 1×1 home screen widgets with live Material You previews, interactive spline EQ graph, Logitech USB-OTG HID, bundled realme Spatial Audio demo) | Recommended main build |
-| **realness-tiny** | `uwu.realness.gitveu.tiny` | ~69 KB | Pure Java 8 + Android SDK (no Gradle, no AndroidX), classic compact dark UI | Installs side-by-side with `realness`, full 14-protocol support |
+| **realness** | Android 8.0+ (API 26+) | ~2.0 MB | Kotlin, Jetpack Compose, native **Material 3 Expressive** (Material You dynamic color, 5 Material You home screen widgets, interactive spline EQ + AutoEQ catalog, Logitech USB-OTG HID, Google Fast Pair BLE battery, AirPods/Beats BLE beacon + replicas, Mono Audio toggle, GitHub Releases updater) | Main Android release |
+| **realness-desktop** | Windows 10 / 11 (x64) | ~270 KB | Single standalone `.exe` on built-in `.NET Framework 4.8` (zero DLLs), 1:1 Material 3 Expressive olive-dark UI, dark tray menu, zero-touch BT/USB auto-connect, **Windows Hands-Free (HFP) toggle**, **Windows Mono Audio toggle**, Logitech USB HID (G733 / G435 / Zone Vibe), GitHub Releases updater | Main Windows release |
+| **realness-tiny** | Android 8.0+ (API 26+) | ~70 KB | Pure Java 8 + Android SDK (no Gradle, no AndroidX), classic compact dark UI | Legacy / paused in CI |
 
 ---
 
-## Supported Brands (14 Protocol Families)
+## Supported Brands (22+ Protocol Families)
 
 Full per-model capability matrix: **[SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md)**.
 
@@ -29,44 +30,39 @@ Full per-model capability matrix: **[SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md)
 - **HUAWEI** — FreeBuds 3 / 4i / 5i / 6i / Pro..Pro 5 / SE..SE 4 / Studio / FreeClip / FreeLace (`Huawei SPP`)
 - **HONOR** — Earbuds 2 / S2, HONOR CHOICE Earbuds X8 / X5 / X5 Pro / X3 / X2 / X (`Huawei SPP` & `HONOR CHOICE SPP`)
 - **Nothing & CMF** — all 23 models: Ear (1)/(2)/(a)/(3)/(3a)/(stick)/(open), Headphone, CMF Buds / Neo / Pro / 2 / Clip Pro (`Nothing SPP`)
-- **Samsung Galaxy Buds** — Buds, Buds+, Live, Pro, Buds2, FE, Buds3, Core, Buds4 (`Galaxy Buds SPP`)
+- **Samsung Galaxy Buds** — Buds, Buds+, Live, Pro, Buds2 / 2 Pro, FE, Buds3 / 3 Pro, Core, Buds4 (`Galaxy Buds SPP`)
 - **Sony** — WH-1000XM3..XM6, WF-1000XM3..XM5, LinkBuds, WH-CH, ULT WEAR (`Sony MDR V1/V2 SPP`)
 - **Bose** — QuietComfort 35 / 45 / QC / QC Ultra, NC 700, SoundSport (`Bose BMAP SPP`)
 - **Anker Soundcore** — Liberty, Space, Life, Sport X (`Soundcore SPP`)
 - **Xiaomi / Redmi / POCO** — Xiaomi Buds 3..5 Pro, Redmi Buds 4 Active / 4..6 Pro / 8 Active, POCO Buds (`Xiaomi SPP + SAFER+`)
 - **Sennheiser** — MOMENTUM, ACCENTUM, CX True Wireless (`GAIA v3 SPP`)
 - **Jabra** — Elite 4..10 / 75t / 85t, Evolve2 (`Jabra SPP`)
-- **Google Pixel Buds** — Pro, Pro 2, A-Series, 2a (`Maestro HDLC + Pigweed RPC`)
+- **Google Pixel Buds** — Pro, Pro 2 (incl. Adaptive ANC, Conversation Detection, Audio Balance, Hardware Mono), A-Series, 2a (`Maestro HDLC + Pigweed RPC`)
 - **JBL** — Tour, Live, Tune, Wave, Reflect, Club (`JBL BLE GATT`)
-- **Logitech G** — G733 LIGHTSPEED (USB-OTG HID++ 2.0: battery voltage/%, hours left, sidetone, RGB lighting, auto power-off) & G435 LIGHTSPEED / Bluetooth (USB-OTG `046D:0ACB` FFC0 bridge with 22-point Li-Po curve + charging inference + hours left, and Bluetooth HFP / BLE Battery Service)
+- **Logitech G & Zone Vibe** — **G733 LIGHTSPEED** (USB HID++ 2.0), **G435 LIGHTSPEED / BT** (USB FFC0 + BT HFP/BAS), and **Zone Vibe 100 / 125 / 130 / Wireless** (Logitech Centurion over both Bluetooth SPP and USB dongle `Report 0x51 + CentBridge 0x0003`)
+- **Edifier, SoundPEATS, 1MORE, EarFun, Marshall, TOZO** — native SPP / BLE control (battery, ANC, EQ, game mode, wear detection)
+- **Apple AirPods / Beats & Replicas** — passive BLE Proximity Pairing beacon (L/R/Case + lid state) + active control for **Airoha (AB1562/1565)**, **Huilian**, and **JieLi** chipsets
 
-The **Model** side drawer lets you keep **Automatic** detection or pick any model/protocol manually. When disconnected, `realness` remembers and displays the last connected device instead of a hardcoded placeholder.
+The **Model** side drawer (`☰`) lets you keep **Automatic** detection or pick any model/protocol manually.
 
 ---
 
-## Features
+## Key Features
 
-- **Zero-Touch Auto-Connect:** Listens to Android Bluetooth events (`ACTION_ACL_CONNECTED`, `ACTION_ACL_DISCONNECTED`, A2DP state changes) and opens the SPP/GATT control link automatically as soon as earbuds connect. Includes backoff auto-reconnect on transient RFCOMM drops.
-- **Material You / QuickBuds Home Screen Widgets:** 5 sizes with live Material You picker previews (`previewLayout`): 4×2 full card (device name, L / Case / R battery bars, last known case charge with relative timestamp when closed, and one-tap ANC / Off / Transparency pills), 4×1 compact pill (resizable down to 2×1), 2×2 square tile, 1×2 vertical widget, and tiny 1×1 mini tile.
-- **Battery Levels (L / Case / R) & Last Known Case Charge:** Exact percentages with charging indicator, closed-case normalization, and automatic persistence of the last reported case battery + relative timestamp (e.g. `60% · 5h ago`) both in-app and on home screen widgets.
-- **Noise Control (ANC) & Full Intensity Levels:** Noise Cancellation, Off, Transparency, plus ANC intensity levels across realme / OnePlus / OPPO, HUAWEI, Nothing / CMF, Xiaomi / Redmi, Bose CNC, Soundcore, and Samsung Galaxy Buds 3 Pro / 4 (Adaptive).
-- **Sound Effects & Protocol-Aware Custom Equalizer:**
-  - Brand-native presets.
-  - Interactive custom EQ curve editor tailored to each protocol's native band count and dB range:
-    - **realme / OnePlus / OPPO**: 6 bands (`62..16k`, `-6..+6 dB`), multiple named profiles (create / edit / select / delete).
-    - **HUAWEI**: 10 bands (`-6..+6 dB`), multiple named profiles.
-    - **Xiaomi / Redmi**: 10 bands (`-10..+10 dB`, save & reset via RCSP `0x0037`).
-    - **Sony MDR**: 6 bands (`-10..+10 dB`).
-    - **Anker Soundcore**: 8 bands (`-6..+6 dB`).
-    - **Sennheiser GAIA** & **Pixel Buds**: 5 bands (`-6..+6 dB`).
-    - **Nothing / CMF** (`-6..+6 dB`) & **Bose** (`-10..+10 dB`): 3 bands (Bass / Mid / Treble).
-- **Universal Find My Earbuds:** Works on **all** Bluetooth headsets via a synthesized escalating stereo locator tone (`15% -> 100%` over 20s) with Left / Both / Right channel panning and automatic media volume restoration on Stop, plus optional native firmware chime on supported models (realme / OnePlus / OPPO, Nothing / CMF, Galaxy Buds).
-- **Rename Earbuds (Android OS + Firmware):** Updates headset firmware name where supported (Bose BMAP), renames the device in Android Bluetooth settings via `BluetoothDevice.setAlias()` with automatic Android 12+ `CompanionDeviceManager` association, and saves a persistent per-MAC display alias inside `realness` and widgets.
-- **Low Latency / Game Mode:** Supported on realme / OnePlus / OPPO, Xiaomi / Redmi (including Redmi Buds 4 Active via `0x002F`), HUAWEI, Nothing / CMF, Samsung Galaxy Buds, and Soundcore.
-- **Touch Controls:** Configure Double Tap, Triple Tap, and Touch & Hold independently for Left and Right earbuds (realme / OnePlus / OPPO, HUAWEI, Nothing / CMF).
-- **Spatial Audio, Enhanced Bass & Wear Detection:** Multi-mode Spatial Audio (realme + demo, Nothing / CMF Fixed / Head-tracking / Cinema / Concert, Soundcore Surround, Sennheiser, JBL), Enhanced Bass / Ultra Bass with 1–5 intensity levels on Nothing / CMF, LDAC / LHDC 5.0 / Sound Quality Priority, Dual-Device / Seamless Connection with device history, Auto Play/Pause, Auto Answer, and L/R cumulative usage time.
-- **Logitech G733 / G435 Support:** USB-OTG HID++ 2.0 for G733 (battery voltage + calibrated %, sidetone slider `0–100%`, RGB lighting toggle, auto power-off timer `0–90m`) and G435 (USB-OTG `046D:0ACB` FFC0 bridge with calibrated 22-point voltage curve, smoothing, charging detection, and remaining hours estimate + Bluetooth HFP / BLE BAS battery).
-- **Live Protocol Console:** Collapsible real-time hex/event log with copy and clear actions.
+- **Zero-Touch Auto-Connect:** Automatically connects to paired Bluetooth headsets or Logitech USB dongles on both Android and Windows as soon as they are active.
+- **Windows Hands-Free (HFP/HSP) & Mono Audio Toggles (Desktop):**
+  - Disable Windows Bluetooth **Hands-Free Telephony (HFP)** in one click (`BluetoothSetServiceState` with automatic UAC helper) to lock headphones into high-quality A2DP stereo in games and Discord.
+  - Toggle **Windows Mono Audio** (`AccessibilityMonoMixState` + automatic `Audiosrv` refresh) or **Android Mono Audio** directly in-app.
+- **Material You Home Screen Widgets (Android) & Dark Tray Menu (Windows):**
+  - Android: 5 Material You widget sizes (4×2, 4×1, 2×2, 1×2, 1×1) with live previews, last known case battery + relative timestamp, and one-tap ANC switches.
+  - Windows: custom dark olive tray menu with model-aware ANC controls and instant minimize-to-tray.
+- **Protocol-Aware Custom EQ + AutoEQ / RNQ1 Share Codes:**
+  - Brand-native presets + interactive custom EQ tailored to each protocol's native band count and dB range (3/5/6/8/10 bands).
+  - Built-in **AutoEQ / Wavelet (`GraphicEQ:`)** catalog & importer plus compact **`RNQ1:`** preset share codes compatible between Android and Windows.
+- **Extended Multi-Protocol Controls:** ANC + intensity levels (including Pixel Buds Pro 2 / Galaxy Buds3 Pro Adaptive ANC), Game Mode / Low Latency, Spatial Audio & Head Tracking, Conversation Detection, Touch Lock, Wind Noise Reduction, Ambient Volume, Sidetone, Battery Protection (Eco Mode), Auto Power-Off, Multipoint, Touch Gestures, and Usage Time (shown only when supported by the headset).
+- **Universal Find My Earbuds:** Escalating stereo locator tone (`2950 + 3450 Hz`, `15% -> 100%` over 20s) with Left / Both / Right panning on any headset, plus native firmware ring where supported.
+- **Built-in GitHub Releases Updater:** Automatic & manual update checks (Stable / Pre-release channel toggle, Skip version, direct APK/EXE download with progress) on both Android and Windows.
+- **Live Protocol Console:** Full TX/RX hex and decoded event log with copy and clear actions.
 
 > **Intentionally omitted:** vendor cloud features (MindFlow, Hearing Test, AI Translate, Fit Test, Find My Phone) and risky write operations (OTA firmware flashing, factory reset).
 
@@ -75,53 +71,48 @@ The **Model** side drawer lets you keep **Automatic** detection or pick any mode
 ## Repository Structure
 
 ```text
-Realess/
+Realness/
 ├── README.md / README.ru.md                  # Project overview
 ├── SUPPORTED_DEVICES.md / .ru.md             # Full supported models matrix
 ├── AGENTS.md / AGENTS.ru.md                  # Engineering rules & byte-level protocol docs
-├── .github/workflows/build-release.yml       # CI release builds & GitHub Releases publishing
-├── tiny-realness/                            # Pure Java 8 ultra-lightweight edition + build.sh
-│   └── src/uwu/realness/gitveu/tiny/         # Protocol, BudsLink, FindTone, MainActivity, ExtraProtos
-└── realness/                                 # Main Jetpack Compose Material 3 Expressive edition
-    └── app/src/main/java/uwu/realness/gitveu/
-        ├── protocol/                         # 13 protocol families & BudsModel capability flags
-        ├── ble/                              # T300BleManager.kt & T300GattConfig.kt
-        ├── audio/                            # FindBudsPlayer.kt (universal escalating stereo tone)
-        ├── viewmodel/                        # BudsViewModel.kt (StateFlow, auto-connect, rename)
-        └── ui/                               # ExpressiveTheme.kt, ExpressiveSheets.kt, MainActivity.kt
+├── .github/workflows/
+│   ├── build-release.yml                     # CI Android signed APK release build
+│   └── build-windows.yml                     # CI Windows .exe release build + smoke test
+├── realness/                                 # Main Android app (Kotlin, Jetpack Compose, M3 Expressive)
+│   └── app/src/main/java/uwu/realness/gitveu/
+│       ├── protocol/                         # 22+ protocol families & BudsModel capability matrix
+│       ├── ble/                              # BudsConnectionManager, BluetoothConfig, FastPair
+│       ├── usb/                              # LogitechUsbManager (G733 / G435 / Zone Vibe)
+│       ├── audio/                            # FindBudsPlayer, AutoEqCatalog, EqShareCodec
+│       ├── update/                           # AppUpdater (GitHub Releases)
+│       ├── widget/                           # Material You home screen widgets
+│       ├── viewmodel/                        # BudsViewModel
+│       └── ui/                               # ExpressiveTheme, ExpressiveSheets, MainActivity
+├── realness-desktop/                         # Windows Desktop port (.NET Framework 4.8 WPF, ~270 KB)
+│   ├── Protocols/                            # ProtocolEngine.cs (all RFCOMM SPP families + Centurion)
+│   ├── Transport/                            # WindowsBluetoothTransport.cs (SPP + HFP), LogitechHidTransport.cs
+│   ├── Audio/                                # DesktopAudioUtils.cs (FindBuds, Windows Mono, RNQ1/AutoEQ)
+│   ├── Services/                             # AppPersistenceAndUpdater.cs (state.ini + GitHub updater)
+│   └── MainWindow.xaml / .cs                 # 1:1 Material 3 Expressive olive-dark UI + dark tray menu
+└── tiny-realness/                            # Legacy pure Java 8 Android edition
 ```
 
 ---
 
 ## Installation & Building
 
-1. Download `realness <version>.apk` or `realness-tiny <version>.apk` from [GitHub Releases](https://github.com/Gitveu/Realess/releases/latest) (Android 8.0+ / API 26+).
-2. Grant the **Nearby devices** permission (`BLUETOOTH_CONNECT`).
-3. Connect your earbuds via Android Bluetooth — `realness` detects and connects automatically.
-
-### Versioning
-
-- **Feature releases:** `1.x` (e.g. `1.8`, `1.9`).
-- **Small fixes / hotfixes:** `1.x.y` (e.g. `1.8.1`, `1.8.2`).
-- `versionCode` increases by `+1` on every release.
+1. Download `realness <version>.apk` (Android 8.0+) or `realness <version>.exe` (Windows 10/11 x64) from [GitHub Releases](https://github.com/Gitveu/Realness/releases/latest).
+2. Connect your earbuds via Bluetooth or plug in a Logitech USB receiver — `realness` detects and connects automatically.
 
 ### Build from Source
 
-Release signing credentials are stored in **GitHub Actions Secrets** (`REALNESS_KEYSTORE_BASE64`, `REALNESS_KEYSTORE_PASSWORD`, `REALNESS_KEY_ALIAS`, `REALNESS_KEY_PASSWORD`) and are never committed to Git. For local signed builds, provide `REALNESS_KEYSTORE_*` environment variables or a gitignored `keystore.properties` in the repository root:
-
 ```bash
-git clone https://github.com/Gitveu/Realess.git
-cd Realess
+git clone https://github.com/Gitveu/Realness.git
+cd Realness
 
-# Main Material 3 Expressive release build (Gradle + R8)
+# Android Material 3 Expressive release build (Gradle + R8)
 cd realness && ./gradlew assembleRelease
 
-# Ultra-lightweight pure Java 8 release build
-cd .. && ./tiny-realness/build.sh
+# Windows Desktop single-file .exe (.NET Framework 4.8, ~270 KB)
+cd ../realness-desktop && dotnet build RealnessDesktop.csproj -c Release -o dist
 ```
-
----
-
-## Protocol Credits
-
-Reverse-engineering and open-source protocol references: `realme Link` (`com.realme.iot.headset.tl.*`), [QuickBuds](https://github.com/spizganed/QuickBuds), [OpenFreebuds](https://github.com/melianmiko/OpenFreebuds), [noctalia/honor-earbuds](https://github.com/noctalia-dev/community-plugins/tree/main/honor-earbuds), [swift-nothing-ear](https://github.com/bestK1ngArthur/swift-nothing-ear), [omarchy-nothing-ear](https://github.com/r-witz/omarchy-nothing-ear), [kde-headphones](https://github.com/RodiAda/kde-headphones), [MiBudsClient](https://github.com/CesurPolat/MiBudsClient), [HeadsetControl](https://github.com/Sapd/HeadsetControl) / [HeadsetControl-G733-Tray](https://github.com/Spider19996/HeadsetControl-G733-Tray), and [g435-hub](https://github.com/minchiki/g435-hub).

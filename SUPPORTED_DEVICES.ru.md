@@ -2,7 +2,7 @@
 
 [English](SUPPORTED_DEVICES.md) | **Русский**
 
-Приложение поддерживает **14 семейств протоколов и 16 брендов** «из коробки» — все совместимые с Android протоколы из `realme Link`, [QuickBuds](https://github.com/spizganed/QuickBuds) (143 модели), [OpenFreebuds](https://github.com/melianmiko/OpenFreebuds), [noctalia/honor-earbuds](https://github.com/noctalia-dev/community-plugins/tree/main/honor-earbuds), [swift-nothing-ear](https://github.com/bestK1ngArthur/swift-nothing-ear) (все 23 модели), [omarchy-nothing-ear](https://github.com/r-witz/omarchy-nothing-ear), [kde-headphones](https://github.com/RodiAda/kde-headphones), [HeadsetControl](https://github.com/Sapd/HeadsetControl) / [HeadsetControl-G733-Tray](https://github.com/Spider19996/HeadsetControl-G733-Tray) и [g435-hub](https://github.com/minchiki/g435-hub). Если ваша модель не определилась автоматически, вы всегда можете выбрать совместимую модель/протокол вручную в боковой панели **«Модель»** (`☰`).
+Приложение поддерживает **22+ семейств протоколов и 24 бренда** «из коробки» на **Android** и **Windows** — включая протоколы из `realme Link`, [QuickBuds](https://github.com/spizganed/QuickBuds) (143 модели), [OpenFreebuds](https://github.com/melianmiko/OpenFreebuds), [noctalia/honor-earbuds](https://github.com/noctalia-dev/community-plugins/tree/main/honor-earbuds), [swift-nothing-ear](https://github.com/bestK1ngArthur/swift-nothing-ear) (все 23 модели), [omarchy-nothing-ear](https://github.com/r-witz/omarchy-nothing-ear), [kde-headphones](https://github.com/RodiAda/kde-headphones), [HeadsetControl](https://github.com/Sapd/HeadsetControl) / [HeadsetControl-G733-Tray](https://github.com/Spider19996/HeadsetControl-G733-Tray), [g435-hub](https://github.com/minchiki/g435-hub) и Logitech Centurion (Logi Tune). Если ваша модель не определилась автоматически, вы всегда можете выбрать совместимую модель/протокол вручную в боковой панели **«Модель»** (`☰`).
 
 ---
 
@@ -157,7 +157,8 @@ RFCOMM SPP UUID: `25E97FF7-24CE-4C4C-8951-F764A708F7B5` — HDLC (`0x7E`, экр
 
 | Модели | Функции | Статус |
 |---|---|---|
-| **Google Pixel Buds Pro / Pro 2 / A-Series / 2a** | Заряд L/Кейс/R (`SubscribeBattery`), ANC / Выкл. / Прозрачность (настройка `11`), датчик ношения (настройка `5`), Мультипоинт (настройка `21`) | Добавлено `[kde-headphones]` |
+| **Google Pixel Buds Pro 2** | Заряд L/Кейс/R, ANC / Адаптивный / Выкл. / Прозрачность, Распознавание речи, датчик ношения, Блокировка сенсоров, Мультипоинт, Баланс каналов, Аппаратное моно, 5-полосный EQ | Добавлено `[kde-headphones]` |
+| **Google Pixel Buds Pro / A-Series / 2a** | Заряд L/Кейс/R, ANC / Выкл. / Прозрачность (Pro), датчик ношения, Блокировка сенсоров, Мультипоинт, 5-полосный EQ | Добавлено `[kde-headphones]` |
 
 ---
 
@@ -171,19 +172,37 @@ BLE GATT Service UUID: `65786365-6c70-6f69-6e74-2e636f6d0000` — кадр `0xAA
 
 ---
 
-## 16. Игровые гарнитуры Logitech G (`USB-OTG HID` и Bluetooth)
-USB VID `0x046D` (`G733`: PID `0x0AB5`, `0x0AFE`, `0x0B1F`; `G435`: PID `0x0ACB` vendor FFC0 Report 6 + Bluetooth HFP/BLE BAS `0x180F`).  
-*Источники: [HeadsetControl](https://github.com/Sapd/HeadsetControl), [HeadsetControl-G733-Tray](https://github.com/Spider19996/HeadsetControl-G733-Tray), [g435-hub](https://github.com/minchiki/g435-hub).*
+## 16. Гарнитуры Logitech G и Zone Vibe (`USB HID`, `Centurion SPP` и Bluetooth)
+USB VID `0x046D` (`G733`: PID `0x0AB5`, `0x0AFE`, `0x0B1F`; `G435`: PID `0x0ACB` vendor FFC0 Report 6 + Bluetooth HFP/BLE BAS `0x180F`; `Zone Vibe`: BT SPP `69745240-EC29-4899-A2A8-CF78FD214303` + USB-донглы PID `0x0A90`, `0x0AF0`, `0x0AEA..0x0AEF`, `0x0328`, `0x0AF7` через `Report 0x51 + CentBridge 0x0003`).  
+*Источники: [HeadsetControl](https://github.com/Sapd/HeadsetControl), [HeadsetControl-G733-Tray](https://github.com/Spider19996/HeadsetControl-G733-Tray), [g435-hub](https://github.com/minchiki/g435-hub), Logi Tune Centurion.*
 
 | Модель | Функции | Статус |
 |---|---|---|
-| **Logitech G733 LIGHTSPEED** | USB-OTG HID++ 2.0: напряжение + калиброванный % заряда + прогноз часов, Sidetone (`0–100%`), RGB-подсветка (полосы + логотип), автоотключение (`0–90 мин`) | Добавлено `[HeadsetControl]` |
-| **Logitech G435 LIGHTSPEED / Bluetooth** | USB-OTG 2.4 ГГц донгл (`046D:0ACB` FFC0-мост, 22-точечная кривая Li-Po, сглаживание, определение зарядки, прогноз часов) + Bluetooth HFP и BLE Battery Service (`0x180F/0x2A19`) | Добавлено `[g435-hub]` |
+| **Logitech G733 LIGHTSPEED** | USB HID++ 2.0: напряжение + калиброванный % заряда + прогноз часов, Sidetone (`0–100%`), RGB-подсветка (полосы + логотип), автоотключение (`0–90 мин`) | Добавлено `[HeadsetControl]` |
+| **Logitech G435 LIGHTSPEED / Bluetooth** | USB 2.4 ГГц донгл (`046D:0ACB` FFC0-мост, 22-точечная кривая Li-Po, сглаживание, определение зарядки, прогноз часов) + Bluetooth HFP и BLE Battery Service (`0x180F/0x2A19`) | Добавлено `[g435-hub]` |
+| **Logitech Zone Vibe 100 / 125 / 130 / Wireless** | Centurion по Bluetooth SPP и USB-донглу (`0x51 + 0x0003`): заряд (`0x0104`), 5-полосный EQ и пресеты (`0x0201`, int8 `-128..127`), Sidetone (`0x0500 fn 3`), ANC (`0x0500 fn 5`), Автосон (`0x0108`), Автоответ (`0x060F`), Защита батареи (`0x0618`) | Добавлено `[Centurion]` |
 
 ---
 
-### Техническое примечание: Apple AirPods / Beats
-В `kde-headphones` протокол Apple AAP работает через сырой сокет **Bluetooth Classic BR/EDR L2CAP** (`AF_BLUETOOTH`, `BTPROTO_L2CAP`, `PSM 0x1001`). Публичный Android SDK разрешает `createL2capChannel()` только для **BLE CoC** и блокирует открытие классических BR/EDR L2CAP PSM без root/системных привилегий, поэтому AirPods/Beats на нерутованном Android не поддерживаются.
+## 17. Edifier, SoundPEATS, 1MORE, EarFun, Marshall, TOZO (`SPP` и `BLE`)
+
+| Бренд / Модели | Протокол и функции | Статус |
+|---|---|---|
+| **Edifier** (NeoBuds Pro / S / W820NB / TWS) | Edifier SPP: Заряд, ANC / Прозрачность / Выкл., Игровой режим, EQ | Добавлено |
+| **SoundPEATS** (Air 4 Pro / Capsule3 Pro / Engine) | SoundPEATS SPP: Заряд, ANC, Игровой режим, EQ, датчик ношения | Добавлено |
+| **1MORE** (EVO / Aero / SonoFlow / ComfoBuds) | 1MORE SPP: Заряд, ANC / Прозрачность, EQ | Добавлено |
+| **EarFun** (Air Pro 3 / 4 / Free Pro / Wave Pro) | EarFun QCC / EF SPP: Заряд, ANC, Игровой режим, EQ | Добавлено |
+| **Marshall** (Motif II ANC / Minor IV / Major V / Monitor) | Marshall BLE / SPP: Заряд, ANC, EQ | Добавлено |
+| **TOZO** (Golden X1 / NC9 / T10 / Crystal Pods) | TOZO BLE GATT: Заряд, ANC, EQ | Добавлено |
+
+---
+
+## 18. Apple AirPods / Beats и реплики (`BLE Beacon` + `Airoha / Huilian / JieLi`)
+
+| Модели | Протокол и функции | Статус |
+|---|---|---|
+| **Apple AirPods / Beats (оригинал)** | Пассивный BLE Proximity Pairing маяк (Android): заряд L/Кейс/R + зарядка + статус крышки (активное управление AAP требует сырой BR/EDR L2CAP `PSM 0x1001`, заблокированный в нерутованном Android SDK) | Добавлено `[CAPod / MaterialPods]` |
+| **Реплики AirPods (Airoha AB1562/1565, Huilian, JieLi RCSP)** | Заряд L/Кейс/R, ANC / Прозрачность / Выкл., датчик ношения, Игровой режим | Добавлено |
 
 ---
 

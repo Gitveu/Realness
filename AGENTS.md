@@ -2,8 +2,8 @@
 
 **English** | [Русский](AGENTS.ru.md)
 
-Last updated: 2026-11-26  
-Current release: `v1.9.7 (build 17)` — **14 protocol families across 16 brands** (`realness` in native Material 3 Expressive + Material You widgets + `realness-tiny` in classic compact UI). Full model matrix: [SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md).
+Last updated: 2026-12-05  
+Current release: `v2.2 (build 26)` — **22+ protocol families across 24 brands** (`realness` for Android in native Material 3 Expressive + Material You widgets, and `realness-desktop` for Windows 10/11 in a ~270 KB single-file `.NET Framework 4.8` WPF build). Full model matrix: [SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md).
 
 ---
 
@@ -13,10 +13,12 @@ Current release: `v1.9.7 (build 17)` — **14 protocol families across 16 brands
 - **Feature / UI / protocol releases:** use `1.x` (e.g. `1.8`, `1.9`).
 - **Small fixes / hotfixes** (e.g. fixing an EQ preset mapping, protocol byte bug, or UI glitch): use `1.x.y` (e.g. `1.8.1`, `1.8.2`, `1.9.1`).
 - **`versionCode`:** ALWAYS increment monotonically by `+1` on every release (`9 -> 10 -> 11`), even for `1.x.y` patch releases.
-- **Sync both builds:** keep `versionName` and `versionCode` identical in:
-  - `realness/app/build.gradle.kts`
-  - `tiny-realness/AndroidManifest.xml`
-- **APK names & GitHub Releases:** outputs are always named `realness <versionName>.apk` and `realness-tiny <versionName>.apk`. `.github/workflows/build-release.yml` reads `versionName` from `realness/app/build.gradle.kts` and publishes under tag `v<versionName>` (works identically for `1.x` and `1.x.y`).
+- **Sync active builds:** keep `versionName` identical in:
+  - `realness/app/build.gradle.kts` (`versionCode` + `versionName`)
+  - `realness-desktop/RealnessDesktop.csproj` (`AssemblyName` / `Version`) and `realness-desktop/Services/AppPersistenceAndUpdater.cs` (`CurrentVersion`)
+- **Artifacts & GitHub Releases:**
+  - `.github/workflows/build-release.yml` builds signed `realness <versionName>.apk` (Android; `realness-tiny` is currently paused in CI) and publishes/updates GitHub Release `v<versionName>` (`--prerelease` when `versionName` contains `-`).
+  - `.github/workflows/build-windows.yml` builds single-file `realness <versionName>.exe` on `windows-latest`, runs `--smoke-test`, and uploads it to the same GitHub Release `v<versionName>`.
 - **Docs-only commits** (only `*.md` files) do NOT require bumping `versionName` / `versionCode` and do not trigger `build-release.yml`.
 
 ### 1.2. Build, Signing & Compatibility
@@ -191,4 +193,9 @@ Based on [kde-headphones](https://github.com/RodiAda/kde-headphones) and [MiBuds
 - **Logitech G733 / G435 (`LogitechProtocol` + `LogitechUsbManager`):**
   - **G733 (`046D:0AB5 / 0AFE / 0B1F`, USB-OTG HID++ 2.0):** 20-byte long reports `[0x11, 0xFF, ...]`; Battery `0x08 0x0A` (BE mV `resp[4..5]`, charging `resp[6]==0x03`, 8-point G633/G733 curve), Sidetone `0x07 0x1A <0..100>`, RGB Lights `0x04 0x3C` (strips zone `0x01` + logo zone `0x00`), Auto power-off `0x07 0x21 <0..90>`.
   - **G435 (`046D:0ACB`, USB-OTG Vendor FFC0 Report 6 + Bluetooth):** Feature reports `REPORT_ID=6` (`ENTER_BOOTLOADER 01 03` -> `GET_CONNECT 0xE3` -> `GET_MODE 0xE0` / `SET_MODE 0xE1 01` -> 3× `OTA GET_BATTERY 00 31` median -> `finally EXIT_BOOTLOADER 08 03`), exact 22-point Li-Po curve + `G435BatteryEstimator` (smoothing, charging inference, trend/18h spec hours-left). Over Bluetooth: HFP `BluetoothDevice.getBatteryLevel()` + BLE Battery Service (`0x180F` / `0x2A19`).
-- **Apple AirPods / Beats note:** Uses raw BR/EDR L2CAP `PSM 0x1001` in `kde-headphones`, which unrooted Android SDK does not permit.
+  - **Zone Vibe 100 / 125 / 130 / Wireless (`LogitechCenturionProtocol` — Bluetooth SPP & USB Dongle):**
+    - Bluetooth SPP UUID `69745240-EC29-4899-A2A8-CF78FD214303` (`0x13` CPL header + `0xA0|len` + `CRC-16/MCRF4XX` LE, `init=0xFFFF, poly=0x8408, xorout=0x0000`, no ACK required) and USB Dongle (`046D:0A90 / 0AF0 / 0AEA..0AEF / 0328 / 0AF7`, `Report 0x51` + `CentBridge 0x0003`).
+    - Features: Root `0x0000` feature discovery, `BatterySOC 0x0104` (charging state `1=SLOW_CHARGE, 2=FAST_CHARGE`), `EQSet 0x0201` (5-band signed `int8 -128..127` + `hf3.b()` presets `DEFAULT/VOLUME_BOOST/PODCAST/BASS_BOOST`), `HeadsetAudio 0x0500` (`fn 3` Sidetone `0..10` / `-1` off, `fn 5` ANC `0=OFF, 1=ANC_ON, 2=TRANSPARENCY, 3=ANC_LOW, 4=ANC_ADAPTIVE`), `AutoSleep 0x0108`, `AutoAnswer 0x060F`, `BatteryProtection 0x0618`.
+- **Windows Desktop Port (`realness-desktop/`):**
+  - Single-file ~270 KB `.NET Framework 4.8` WPF app (`net48`, zero NuGet deps) with 1:1 Material 3 Expressive olive-dark UI, dark tray menu (`DarkTrayMenuRenderer`, model-aware ANC items), zero-touch BT SPP / USB HID auto-connect, Windows Hands-Free (HFP/HSP) toggle (`BluetoothSetServiceState` + `--set-hfp` UAC helper), Windows Mono Audio toggle (`AccessibilityMonoMixState` + `--restart-audiosrv` UAC helper), `LocalStateStore` (`%LocalAppData%\realness\state.ini`), and `DesktopAppUpdater` (GitHub Releases).
+- **Apple AirPods / Beats note:** Passive BLE Proximity Pairing beacon supported on Android; active control supported for Airoha, Huilian, and JieLi replicas. Genuine Apple AAP uses raw BR/EDR L2CAP `PSM 0x1001`, which unrooted Android SDK does not permit.

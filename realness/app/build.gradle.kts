@@ -22,8 +22,8 @@ android {
         applicationId = "uwu.realness.gitveu"
         minSdk = 26
         targetSdk = 34
-        versionCode = 25
-        versionName = "2.2-pre.2"
+        versionCode = 26
+        versionName = "2.2"
 
         resourceConfigurations += listOf("en", "ru")
 
