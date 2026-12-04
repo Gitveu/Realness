@@ -146,7 +146,14 @@ object NothingProtocol {
         val code: Byte = when (mode) {
             BudsProtocol.AncMode.OFF -> ANC_OFF
             BudsProtocol.AncMode.TRANSPARENCY -> ANC_TRANSPARENCY
-            BudsProtocol.AncMode.NOISE_REDUCTION -> ancLevelToByte(preferredLevel ?: HuaweiProtocol.AncLevel.ULTRA)
+            BudsProtocol.AncMode.ADAPTIVE -> ANC_ADAPTIVE
+            BudsProtocol.AncMode.NOISE_REDUCTION -> ancLevelToByte(
+                if (preferredLevel == null || preferredLevel == HuaweiProtocol.AncLevel.DYNAMIC) {
+                    HuaweiProtocol.AncLevel.ULTRA
+                } else {
+                    preferredLevel
+                }
+            )
         }
         return buildPacket(CMD_ANC_SET, byteArrayOf(0x01, code, 0x00))
     }
@@ -165,7 +172,7 @@ object NothingProtocol {
         1 -> BudsProtocol.AncMode.NOISE_REDUCTION to HuaweiProtocol.AncLevel.ULTRA
         2 -> BudsProtocol.AncMode.NOISE_REDUCTION to HuaweiProtocol.AncLevel.GENERAL
         3 -> BudsProtocol.AncMode.NOISE_REDUCTION to HuaweiProtocol.AncLevel.COMFORT
-        4 -> BudsProtocol.AncMode.NOISE_REDUCTION to HuaweiProtocol.AncLevel.DYNAMIC
+        4 -> BudsProtocol.AncMode.ADAPTIVE to HuaweiProtocol.AncLevel.DYNAMIC
         5 -> BudsProtocol.AncMode.OFF to null
         7 -> BudsProtocol.AncMode.TRANSPARENCY to null
         else -> null

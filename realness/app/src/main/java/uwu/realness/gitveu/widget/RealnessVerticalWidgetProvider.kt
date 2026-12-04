@@ -141,6 +141,7 @@ class RealnessVerticalWidgetProvider : AppWidgetProvider() {
             if (snap.supportsAnc) {
                 rv.setViewVisibility(R.id.widget_vertical_anc_btn, View.VISIBLE)
                 val isActive = snap.ancMode == BudsProtocol.AncMode.NOISE_REDUCTION ||
+                    snap.ancMode == BudsProtocol.AncMode.ADAPTIVE ||
                     snap.ancMode == BudsProtocol.AncMode.TRANSPARENCY
                 val fg = ContextCompat.getColor(
                     context,

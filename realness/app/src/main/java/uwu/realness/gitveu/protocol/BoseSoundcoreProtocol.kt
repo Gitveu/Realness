@@ -21,13 +21,16 @@ object BoseProtocol {
 
     const val FUNC_PRODUCT_NAME: Byte = 2
     const val FUNC_BATTERY: Byte = 2
+    const val FUNC_STANDBY_TIMER: Byte = 4
     const val FUNC_CNC: Byte = 5
     const val FUNC_ANR: Byte = 6
     const val FUNC_EQUALIZER: Byte = 7
     const val FUNC_MULTIPOINT: Byte = 10
+    const val FUNC_SIDETONE: Byte = 11
     const val FUNC_AUTO_PAUSE: Byte = 24
     const val FUNC_AUTO_ANSWER: Byte = 27
     const val FUNC_CURRENT_MODE: Byte = 3
+    const val FUNC_AUDIO_SETTINGS: Byte = 10
 
     data class Packet(val block: Int, val function: Int, val op: Int, val payload: ByteArray)
 
@@ -47,13 +50,17 @@ object BoseProtocol {
     fun buildCncReq(): ByteArray = buildPacket(BLOCK_SETTINGS, FUNC_CNC, OP_GET)
     fun buildAnrReq(): ByteArray = buildPacket(BLOCK_SETTINGS, FUNC_ANR, OP_GET)
     fun buildMultipointReq(): ByteArray = buildPacket(BLOCK_SETTINGS, FUNC_MULTIPOINT, OP_GET)
+    fun buildSidetoneReq(): ByteArray = buildPacket(BLOCK_SETTINGS, FUNC_SIDETONE, OP_GET)
+    fun buildStandbyTimerReq(): ByteArray = buildPacket(BLOCK_SETTINGS, FUNC_STANDBY_TIMER, OP_GET)
     fun buildAutoPauseReq(): ByteArray = buildPacket(BLOCK_SETTINGS, FUNC_AUTO_PAUSE, OP_GET)
     fun buildAutoAnswerReq(): ByteArray = buildPacket(BLOCK_SETTINGS, FUNC_AUTO_ANSWER, OP_GET)
+    fun buildAudioSettingsReq(): ByteArray = buildPacket(BLOCK_AUDIO_MODES, FUNC_AUDIO_SETTINGS, OP_GET)
 
     fun buildCncSet(mode: BudsProtocol.AncMode): ByteArray {
         // CNC: 0 = max ANC (10), 10 = transparency/aware (0 ANC)
         val raw: Byte = when (mode) {
-            BudsProtocol.AncMode.NOISE_REDUCTION -> 0x00
+            BudsProtocol.AncMode.NOISE_REDUCTION,
+            BudsProtocol.AncMode.ADAPTIVE -> 0x00
             BudsProtocol.AncMode.TRANSPARENCY -> 0x0A
             BudsProtocol.AncMode.OFF -> 0x0B // CNC disabled
         }
@@ -73,12 +80,30 @@ object BoseProtocol {
 
     fun buildAnrSet(mode: BudsProtocol.AncMode): ByteArray {
         val v: Byte = when (mode) {
-            BudsProtocol.AncMode.NOISE_REDUCTION -> 0x01 // High
+            BudsProtocol.AncMode.NOISE_REDUCTION,
+            BudsProtocol.AncMode.ADAPTIVE -> 0x01 // High
             BudsProtocol.AncMode.TRANSPARENCY -> 0x03    // Low
             BudsProtocol.AncMode.OFF -> 0x00
         }
         return buildPacket(BLOCK_SETTINGS, FUNC_ANR, OP_SET_GET, byteArrayOf(v))
     }
+
+    fun buildAnrWindSet(windOn: Boolean): ByteArray =
+        buildPacket(BLOCK_SETTINGS, FUNC_ANR, OP_SET_GET, byteArrayOf(if (windOn) 0x02 else 0x01))
+
+    fun buildAudioSettingsSet(cnc: Int, spatial: Int, wind: Boolean, anc: Boolean): ByteArray =
+        buildPacket(
+            BLOCK_AUDIO_MODES,
+            FUNC_AUDIO_SETTINGS,
+            OP_SET_GET,
+            byteArrayOf(cnc.coerceIn(0, 10).toByte(), 0x00, spatial.coerceIn(0, 2).toByte(), if (wind) 0x01 else 0x00, if (anc) 0x01 else 0x00)
+        )
+
+    fun buildSidetoneSet(enabled: Boolean): ByteArray =
+        buildPacket(BLOCK_SETTINGS, FUNC_SIDETONE, OP_SET_GET, byteArrayOf(if (enabled) 0x02 else 0x00))
+
+    fun buildStandbyTimerSet(minutes: Int): ByteArray =
+        buildPacket(BLOCK_SETTINGS, FUNC_STANDBY_TIMER, OP_SET_GET, byteArrayOf(minutes.coerceIn(0, 180).toByte()))
 
     fun buildMultipointSet(on: Boolean): ByteArray =
         buildPacket(BLOCK_SETTINGS, FUNC_MULTIPOINT, OP_SET_GET, byteArrayOf(if (on) 0x07 else 0x00))
@@ -161,9 +186,12 @@ object SoundcoreProtocol {
     const val CMD_BATTERY_CHARGING: Int = 0x0104
     const val CMD_GAMING_UPDATE: Int = 0x0111
     const val CMD_AUTO_PAUSE: Int = 0x0181
+    const val CMD_TOUCH_TONE: Int = 0x0183
     const val CMD_GAMING_SET: Int = 0x0187
     const val CMD_SET_EQ: Int = 0x0281
+    const val CMD_SET_EQ_DRC: Int = 0x0283
     const val CMD_SURROUND_SET: Int = 0x0286
+    const val CMD_TOUCH_LOCK: Int = 0x0486
     const val CMD_SOUND_UPDATE: Int = 0x0601
     const val CMD_SOUND_SET: Int = 0x0681
     const val CMD_DUAL_CONN: Int = 0x0B84
@@ -188,19 +216,31 @@ object SoundcoreProtocol {
 
     fun buildStateReq(): ByteArray = buildPacket(CMD_STATE)
 
-    fun buildAncSet(mode: BudsProtocol.AncMode, lastSoundBody: ByteArray?): ByteArray {
+    fun buildAncSet(mode: BudsProtocol.AncMode, lastSoundBody: ByteArray?, supportsAdaptive: Boolean = false): ByteArray {
         val ambient: Byte = when (mode) {
-            BudsProtocol.AncMode.NOISE_REDUCTION -> 0x00
+            BudsProtocol.AncMode.NOISE_REDUCTION,
+            BudsProtocol.AncMode.ADAPTIVE -> 0x00
             BudsProtocol.AncMode.TRANSPARENCY -> 0x01
             BudsProtocol.AncMode.OFF -> 0x02
         }
         val body = if (lastSoundBody != null && lastSoundBody.size >= 4) {
-            lastSoundBody.copyOf().also { it[0] = ambient }
+            lastSoundBody.copyOf().also {
+                it[0] = ambient
+                if (supportsAdaptive && mode == BudsProtocol.AncMode.ADAPTIVE) {
+                    it[1] = 0x01 // Adaptive ANC sub-mode on Liberty 4 NC / Space Q45 / A40
+                } else if (supportsAdaptive && mode == BudsProtocol.AncMode.NOISE_REDUCTION) {
+                    it[1] = 0x00
+                }
+            }
         } else {
-            byteArrayOf(ambient, 0x00, 0x01, 0x00)
+            val sub: Byte = if (supportsAdaptive && mode == BudsProtocol.AncMode.ADAPTIVE) 0x01 else 0x00
+            byteArrayOf(ambient, sub, 0x01, 0x00)
         }
         return buildPacket(CMD_SOUND_SET, body)
     }
+
+    fun buildTouchLockSet(locked: Boolean): ByteArray =
+        buildPacket(CMD_TOUCH_LOCK, byteArrayOf(if (locked) 0x01 else 0x00))
 
     fun buildAncLevelSet(level: HuaweiProtocol.AncLevel, lastSoundBody: ByteArray?): ByteArray {
         // Soundcore ANC sub-modes: 0x00 = Transport (Max), 0x01 = Outdoor (Mid), 0x02 = Indoor (Comfort)

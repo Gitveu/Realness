@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import uwu.realness.gitveu.protocol.LogitechCenturionProtocol
 import uwu.realness.gitveu.protocol.LogitechProtocol
 import uwu.realness.gitveu.protocol.BudsProtocol
 
@@ -87,7 +88,8 @@ class LogitechUsbManager(private val context: Context) {
     fun scanDevices(): UsbHeadsetInfo? {
         val mgr = usbManager ?: return null
         val match = mgr.deviceList.values.firstOrNull {
-            LogitechProtocol.modelFromUsbIds(it.vendorId, it.productId) != null
+            val pn = try { it.productName } catch (_: Throwable) { null }
+            LogitechProtocol.modelFromUsbIds(it.vendorId, it.productId, pn) != null
         }
         if (match == null) {
             if (_detectedUsbHeadset.value != null) {
@@ -96,7 +98,8 @@ class LogitechUsbManager(private val context: Context) {
             _detectedUsbHeadset.value = null
             return null
         }
-        val model = LogitechProtocol.modelFromUsbIds(match.vendorId, match.productId)!!
+        val prodNameRaw = try { match.productName } catch (_: Throwable) { null }
+        val model = LogitechProtocol.modelFromUsbIds(match.vendorId, match.productId, prodNameRaw)!!
         val hasPerm = mgr.hasPermission(match)
         val usbId = "USB %04X:%04X".format(match.vendorId, match.productId)
         val prodName = try {
@@ -184,9 +187,10 @@ class LogitechUsbManager(private val context: Context) {
         val dev = activeDevice ?: return
         val model = activeModel
         ioMutex.withLock {
-            when (model) {
-                BudsProtocol.BudsModel.LOGITECH_G733 -> pollG733(dev)
-                BudsProtocol.BudsModel.LOGITECH_G435 -> pollG435(dev)
+            when {
+                model == BudsProtocol.BudsModel.LOGITECH_G733 -> pollG733(dev)
+                model == BudsProtocol.BudsModel.LOGITECH_G435 -> pollG435(dev)
+                model.isLogitechCenturion -> pollZoneVibeDongle(dev)
                 else -> {}
             }
         }
@@ -544,6 +548,85 @@ class LogitechUsbManager(private val context: Context) {
         } catch (e: Exception) {
             log("G435 USB error: ${e.message}")
             return G435ReadOutcome.NoReply
+        } finally {
+            conn.close()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Logitech Zone Vibe / Zone Receiver — USB HID Centurion (Report 0x51 + CentBridge 0x0003)
+    // -------------------------------------------------------------------------
+
+    private fun pollZoneVibeDongle(device: UsbDevice) {
+        val mgr = usbManager ?: return
+        if (!mgr.hasPermission(device)) return
+        val conn = mgr.openDevice(device) ?: return
+        try {
+            for (iface in findHidInterfaces(device)) {
+                if (!conn.claimInterface(iface, true)) continue
+                try {
+                    val (epIn, epOut) = findEndpoints(iface)
+                    if (epIn == null) continue
+                    val inBuf = ByteArray(64)
+
+                    fun xfer(report: ByteArray, bridgeIdx: Int? = null): LogitechCenturionProtocol.Message? {
+                        if (!writeHidOutput(conn, iface, epOut, report)) return null
+                        repeat(6) {
+                            val n = conn.bulkTransfer(epIn, inBuf, inBuf.size, 350)
+                            if (n >= 5) {
+                                val msg = LogitechCenturionProtocol.parseUsbReport(inBuf.copyOf(n), bridgeIdx)
+                                if (msg != null) return msg
+                            }
+                        }
+                        return null
+                    }
+
+                    // 1. Check if dongle uses CentBridge (0x0003) or exposes BatterySOC (0x0104) directly
+                    var bridgeIdx: Int? = null
+                    val bridgeRsp = xfer(
+                        LogitechCenturionProtocol.buildUsbDirectReport(0x00, 0x0, 1, byteArrayOf(0x00, 0x03))
+                    )
+                    if (bridgeRsp != null && bridgeRsp.payload.isNotEmpty()) {
+                        val idx = bridgeRsp.payload[0].toInt() and 0xFF
+                        if (idx in 1..254) bridgeIdx = idx
+                    }
+
+                    // 2. Discover BatterySOC (0x0104) index on headset (bridged or direct)
+                    val batFeatReq = if (bridgeIdx != null) {
+                        LogitechCenturionProtocol.buildUsbBridgedReport(bridgeIdx, 0x00, 0x0, 2, byteArrayOf(0x01, 0x04))
+                    } else {
+                        LogitechCenturionProtocol.buildUsbDirectReport(0x00, 0x0, 2, byteArrayOf(0x01, 0x04))
+                    }
+                    val batFeatRsp = xfer(batFeatReq, bridgeIdx)
+                    val batIdx = batFeatRsp?.payload?.firstOrNull()?.toInt()?.and(0xFF)?.takeIf { it in 1..254 } ?: continue
+
+                    // 3. Query BatterySOC.GET_BATTERY_STATUS (fn 0x0)
+                    val batReq = if (bridgeIdx != null) {
+                        LogitechCenturionProtocol.buildUsbBridgedReport(bridgeIdx, batIdx, 0x0, 3)
+                    } else {
+                        LogitechCenturionProtocol.buildUsbDirectReport(batIdx, 0x0, 3)
+                    }
+                    val batRsp = xfer(batReq, bridgeIdx)
+                    val parsed = batRsp?.let { LogitechCenturionProtocol.parseBatteryStatus(it.payload) }
+                    if (parsed != null) {
+                        val (pct, chg, mv) = parsed
+                        log("RX Zone Vibe USB Battery: $pct% (chg=$chg, bridge=$bridgeIdx)")
+                        val cur = _telemetry.value
+                        _telemetry.value = (cur ?: UsbTelemetry(true, pct, chg, mv, null)).copy(
+                            online = true,
+                            percent = pct,
+                            charging = chg,
+                            voltageMv = mv,
+                            hoursLeft = if (!chg && pct > 0) (pct / 100f) * 20f else null
+                        )
+                        return
+                    }
+                } finally {
+                    conn.releaseInterface(iface)
+                }
+            }
+        } catch (e: Exception) {
+            log("Zone Vibe USB error: ${e.message}")
         } finally {
             conn.close()
         }

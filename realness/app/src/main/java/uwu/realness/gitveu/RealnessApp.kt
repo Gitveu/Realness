@@ -577,7 +577,8 @@ class RealnessApp : Application() {
             val effectiveAnc = when {
                 targetAnc != null -> targetAnc
                 cycleAnc -> when (snap.ancMode) {
-                    BudsProtocol.AncMode.NOISE_REDUCTION -> BudsProtocol.AncMode.TRANSPARENCY
+                    BudsProtocol.AncMode.NOISE_REDUCTION -> if (snap.model.supportsAdaptiveAnc) BudsProtocol.AncMode.ADAPTIVE else BudsProtocol.AncMode.TRANSPARENCY
+                    BudsProtocol.AncMode.ADAPTIVE -> BudsProtocol.AncMode.TRANSPARENCY
                     BudsProtocol.AncMode.TRANSPARENCY -> BudsProtocol.AncMode.OFF
                     else -> BudsProtocol.AncMode.NOISE_REDUCTION
                 }

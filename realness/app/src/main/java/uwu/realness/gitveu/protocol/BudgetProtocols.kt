@@ -51,7 +51,8 @@ object EdifierProtocol {
     fun buildAncSet(mode: AncMode): ByteArray {
         val m: Byte = when (mode) {
             AncMode.OFF -> 0x01
-            AncMode.NOISE_REDUCTION -> 0x02
+            AncMode.NOISE_REDUCTION,
+            AncMode.ADAPTIVE -> 0x02
             AncMode.TRANSPARENCY -> 0x03
         }
         return buildPacket(CMD_ANC_MODE, byteArrayOf(m, 0x00))
@@ -181,7 +182,8 @@ object SoundPeatsProtocol {
     fun buildAncSet(mode: AncMode): ByteArray {
         val m: Byte = when (mode) {
             AncMode.OFF -> 0x00
-            AncMode.NOISE_REDUCTION -> 0x01
+            AncMode.NOISE_REDUCTION,
+            AncMode.ADAPTIVE -> 0x01
             AncMode.TRANSPARENCY -> 0x02
         }
         return buildPacket(CMD_ANC_SET, byteArrayOf(m))
@@ -289,7 +291,8 @@ object QcyProtocol {
     fun buildAncSet(mode: AncMode): ByteArray {
         val m: Byte = when (mode) {
             AncMode.OFF -> 0x00
-            AncMode.NOISE_REDUCTION -> 0x01
+            AncMode.NOISE_REDUCTION,
+            AncMode.ADAPTIVE -> 0x01
             AncMode.TRANSPARENCY -> 0x02
         }
         return buildFrame(CMD_ANC_MODE, byteArrayOf(m))
@@ -408,7 +411,8 @@ object BaseusProtocol {
         val cmd = when (mode) {
             AncMode.OFF -> CMD_ANC_OFF
             AncMode.TRANSPARENCY -> CMD_ANC_TRANSP
-            AncMode.NOISE_REDUCTION -> CMD_ANC_ON
+            AncMode.NOISE_REDUCTION,
+            AncMode.ADAPTIVE -> CMD_ANC_ON
         }
         return if (useCrc) buildCrc(true, cmd, byteArrayOf(0x01)) else buildPlain(cmd, byteArrayOf(0x01))
     }
@@ -525,7 +529,8 @@ object MoondropProtocol {
         // Space Travel / Golden Ages: 1=Off, 2=ANC, 4=Transparency
         val m: Byte = when (mode) {
             AncMode.OFF -> 0x01
-            AncMode.NOISE_REDUCTION -> 0x02
+            AncMode.NOISE_REDUCTION,
+            AncMode.ADAPTIVE -> 0x02
             AncMode.TRANSPARENCY -> 0x04
         }
         return if (ble) buildBlePacket(FEAT_ANC, CMD_SET_ANC_MODE, byteArrayOf(m))

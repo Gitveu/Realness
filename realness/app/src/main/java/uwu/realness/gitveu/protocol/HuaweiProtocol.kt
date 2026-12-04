@@ -138,14 +138,21 @@ object HuaweiProtocol {
     fun buildAncReadRequest(): ByteArray = buildReadRequest(CMD_ANC_READ, 1, 2)
 
     fun buildAncModeWrite(mode: BudsProtocol.AncMode): ByteArray {
+        if (mode == BudsProtocol.AncMode.ADAPTIVE) {
+            return buildPacket(CMD_ANC_WRITE, listOf(1 to byteArrayOf(0x01, AncLevel.DYNAMIC.levelByte)))
+        }
         val modeByte: Byte = when (mode) {
             BudsProtocol.AncMode.OFF -> 0x00
             BudsProtocol.AncMode.NOISE_REDUCTION -> 0x01
             BudsProtocol.AncMode.TRANSPARENCY -> 0x02
+            BudsProtocol.AncMode.ADAPTIVE -> 0x01
         }
         val second: Byte = if (modeByte.toInt() == 0) 0x00 else 0xFF.toByte()
         return buildPacket(CMD_ANC_WRITE, listOf(1 to byteArrayOf(modeByte, second)))
     }
+
+    fun buildAwarenessVoiceBoostWrite(voiceBoost: Boolean): ByteArray =
+        buildPacket(CMD_ANC_WRITE, listOf(1 to byteArrayOf(0x02, if (voiceBoost) 0x01 else 0x02)))
 
     /**
      * HONOR CHOICE Earbuds (X8 / X5 / X5 Pro / X3 / X2 / X):
@@ -154,7 +161,8 @@ object HuaweiProtocol {
     fun buildHonorChoiceAncWrite(mode: BudsProtocol.AncMode): ByteArray {
         val modeByte: Byte = when (mode) {
             BudsProtocol.AncMode.OFF -> 0x00
-            BudsProtocol.AncMode.NOISE_REDUCTION -> 0x01
+            BudsProtocol.AncMode.NOISE_REDUCTION,
+            BudsProtocol.AncMode.ADAPTIVE -> 0x01
             BudsProtocol.AncMode.TRANSPARENCY -> 0x02
         }
         return buildByteWrite(CMD_ANC_WRITE, 1, modeByte)

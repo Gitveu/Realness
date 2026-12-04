@@ -6,4 +6,14 @@
     <usb-device vendor-id="1133" product-id="2847" /> <!-- 0x0B1F -->
     <!-- Logitech G435 Lightspeed USB Dongle -->
     <usb-device vendor-id="1133" product-id="2763" /> <!-- 0x0ACB -->
+    <!-- Logitech Zone Vibe / Zone Receiver USB Dongles & Direct USB -->
+    <usb-device vendor-id="1133" product-id="2704" /> <!-- 0x0A90 Zone Receiver -->
+    <usb-device vendor-id="1133" product-id="2800" /> <!-- 0x0AF0 Zone Vibe Wireless Receiver -->
+    <usb-device vendor-id="1133" product-id="2794" /> <!-- 0x0AEA -->
+    <usb-device vendor-id="1133" product-id="2795" /> <!-- 0x0AEB -->
+    <usb-device vendor-id="1133" product-id="2796" /> <!-- 0x0AEC -->
+    <usb-device vendor-id="1133" product-id="2797" /> <!-- 0x0AED -->
+    <usb-device vendor-id="1133" product-id="2798" /> <!-- 0x0AEE -->
+    <usb-device vendor-id="1133" product-id="2799" /> <!-- 0x0AEF -->
+    <usb-device vendor-id="1133" product-id="808" />  <!-- 0x0328 Zone Vibe Direct USB -->
 </resources>

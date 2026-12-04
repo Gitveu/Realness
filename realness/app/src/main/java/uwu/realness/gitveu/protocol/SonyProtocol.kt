@@ -33,6 +33,13 @@ object SonyProtocol {
     const val CMD_NCASM_SET_PARAM: Int = 0x68
     const val CMD_NCASM_NTFY_PARAM: Int = 0x69
 
+    // Audio Upscaling (DSEE / DSEE Extreme) — V1/V2 compatible (0xE6 Get / 0xE7 Ret / 0xE8 Set / 0xE9 Ntfy)
+    const val CMD_AUDIO_GET_PARAM: Int = 0xE6
+    const val CMD_AUDIO_RET_PARAM: Int = 0xE7
+    const val CMD_AUDIO_SET_PARAM: Int = 0xE8
+    const val CMD_AUDIO_NTFY_PARAM: Int = 0xE9
+    const val AUDIO_INQUIRED_UPSCALING: Byte = 0x00
+
     data class Packet(
         val dataType: Int,
         val seq: Int,
@@ -76,16 +83,30 @@ object SonyProtocol {
     fun buildAncReq(seq: Int): ByteArray =
         pack(TYPE_DATA_MDR, seq, byteArrayOf(CMD_NCASM_GET_PARAM.toByte(), 0x17))
 
-    fun buildAncSet(seq: Int, mode: BudsProtocol.AncMode): ByteArray {
+    fun buildAncSet(
+        seq: Int,
+        mode: BudsProtocol.AncMode,
+        ambientLevel: Int = 16,
+        focusOnVoice: Boolean = false
+    ): ByteArray {
         // MODE_NC_ASM_DUAL_NC_MODE_SWITCH_AND_ASM_SEAMLESS (0x17):
-        // [0x68, 0x17, valueChange=0x01, ncAsmTotal(1=on,0=off), ncAsmMode(0=NC,1=ASM), asmMode(0=normal), asmLevel(10)]
+        // [0x68, 0x17, valueChange=0x01, ncAsmTotal(1=on,0=off), ncAsmMode(0=NC,1=ASM), asmMode(0=normal,1=voice), asmLevel(1..20)]
+        val clampedLvl = ambientLevel.coerceIn(1, 20).toByte()
+        val asmMode: Byte = if (focusOnVoice) 0x01 else 0x00
         val payload = when (mode) {
             BudsProtocol.AncMode.OFF -> byteArrayOf(CMD_NCASM_SET_PARAM.toByte(), 0x17, 0x01, 0x00, 0x00, 0x00, 0x00)
-            BudsProtocol.AncMode.NOISE_REDUCTION -> byteArrayOf(CMD_NCASM_SET_PARAM.toByte(), 0x17, 0x01, 0x01, 0x00, 0x00, 0x00)
-            BudsProtocol.AncMode.TRANSPARENCY -> byteArrayOf(CMD_NCASM_SET_PARAM.toByte(), 0x17, 0x01, 0x01, 0x01, 0x00, 0x10)
+            BudsProtocol.AncMode.NOISE_REDUCTION,
+            BudsProtocol.AncMode.ADAPTIVE -> byteArrayOf(CMD_NCASM_SET_PARAM.toByte(), 0x17, 0x01, 0x01, 0x00, 0x00, 0x00)
+            BudsProtocol.AncMode.TRANSPARENCY -> byteArrayOf(CMD_NCASM_SET_PARAM.toByte(), 0x17, 0x01, 0x01, 0x01, asmMode, clampedLvl)
         }
         return pack(TYPE_DATA_MDR, seq, payload)
     }
+
+    fun buildUpscalingReq(seq: Int): ByteArray =
+        pack(TYPE_DATA_MDR, seq, byteArrayOf(CMD_AUDIO_GET_PARAM.toByte(), AUDIO_INQUIRED_UPSCALING))
+
+    fun buildUpscalingSet(seq: Int, enabled: Boolean): ByteArray =
+        pack(TYPE_DATA_MDR, seq, byteArrayOf(CMD_AUDIO_SET_PARAM.toByte(), AUDIO_INQUIRED_UPSCALING, if (enabled) 0x01 else 0x00))
 
     fun buildEqReq(seq: Int): ByteArray =
         pack(TYPE_DATA_MDR, seq, byteArrayOf(CMD_EQ_GET_PARAM.toByte(), 0x01))

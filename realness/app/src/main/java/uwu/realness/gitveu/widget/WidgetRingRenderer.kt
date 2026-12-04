@@ -21,7 +21,8 @@ object WidgetRingRenderer {
 
     @DrawableRes
     fun ancIconRes(mode: BudsProtocol.AncMode?): Int = when (mode) {
-        BudsProtocol.AncMode.NOISE_REDUCTION -> R.drawable.ic_widget_anc
+        BudsProtocol.AncMode.NOISE_REDUCTION,
+        BudsProtocol.AncMode.ADAPTIVE -> R.drawable.ic_widget_anc
         BudsProtocol.AncMode.TRANSPARENCY -> R.drawable.ic_widget_anc_trans
         BudsProtocol.AncMode.OFF -> R.drawable.ic_widget_anc_off
         null -> R.drawable.ic_widget_anc
@@ -145,6 +146,7 @@ object WidgetRingRenderer {
 
         val isActive = supportsAnc && (
             ancMode == BudsProtocol.AncMode.NOISE_REDUCTION ||
+                ancMode == BudsProtocol.AncMode.ADAPTIVE ||
                 ancMode == BudsProtocol.AncMode.TRANSPARENCY
             )
         val innerRadius = (size / 2f) - stroke - (size * 0.06f)

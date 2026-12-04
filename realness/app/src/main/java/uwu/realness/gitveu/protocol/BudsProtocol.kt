@@ -90,6 +90,7 @@ object BudsProtocol {
         PIXEL_BUDS_SPP,
         JBL_GATT,
         LOGITECH_HID,
+        LOGITECH_CENTURION,
         AIRPODS_BLE_BEACON,
         AIROHA_RACE,
         HUILIAN_SPP,
@@ -389,9 +390,13 @@ object BudsProtocol {
         TOZO_NC(ProtocolFamily.TOZO_GATT, Brand.TOZO, "TOZO NC2 / NC7 / NC9 / Golden X1"),
         TOZO_T10(ProtocolFamily.TOZO_GATT, Brand.TOZO, "TOZO T10 / T6 / A1"),
 
-        // Logitech G Gaming Headsets (USB-OTG Lightspeed HID + G435 Bluetooth)
+        // Logitech G & Zone Vibe Headsets (USB-OTG Lightspeed/Zone Dongle + Bluetooth Centurion)
         LOGITECH_G733(ProtocolFamily.LOGITECH_HID, Brand.LOGITECH, "Logitech G733 LIGHTSPEED"),
         LOGITECH_G435(ProtocolFamily.LOGITECH_HID, Brand.LOGITECH, "Logitech G435 LIGHTSPEED / BT"),
+        LOGITECH_ZONE_VIBE_100(ProtocolFamily.LOGITECH_CENTURION, Brand.LOGITECH, "Logitech Zone Vibe 100"),
+        LOGITECH_ZONE_VIBE_125(ProtocolFamily.LOGITECH_CENTURION, Brand.LOGITECH, "Logitech Zone Vibe 125"),
+        LOGITECH_ZONE_VIBE_130(ProtocolFamily.LOGITECH_CENTURION, Brand.LOGITECH, "Logitech Zone Vibe 130"),
+        LOGITECH_ZONE_VIBE_WIRELESS(ProtocolFamily.LOGITECH_CENTURION, Brand.LOGITECH, "Logitech Zone Vibe Wireless"),
 
         // Standard Bluetooth Audio Fallback (HFP Battery + BLE Battery Service 0x180F)
         GENERIC_BT(ProtocolFamily.BT_STANDARD, Brand.GENERIC, "Standard Bluetooth (Battery)");
@@ -418,6 +423,7 @@ object BudsProtocol {
         val isEarFunEf: Boolean get() = isEarFun && !isEarFunQcc
         val isTozo: Boolean get() = protocolFamily == ProtocolFamily.TOZO_GATT
         val isLogitech: Boolean get() = protocolFamily == ProtocolFamily.LOGITECH_HID
+        val isLogitechCenturion: Boolean get() = protocolFamily == ProtocolFamily.LOGITECH_CENTURION
         val isAirPods: Boolean get() = protocolFamily == ProtocolFamily.AIRPODS_BLE_BEACON
         val isAirohaReplica: Boolean get() = protocolFamily == ProtocolFamily.AIROHA_RACE
         val isHuilianReplica: Boolean get() = protocolFamily == ProtocolFamily.HUILIAN_SPP
@@ -429,7 +435,7 @@ object BudsProtocol {
         val isMoondrop: Boolean get() = protocolFamily == ProtocolFamily.MOONDROP_GAIA
         val isGenericBluetooth: Boolean get() = protocolFamily == ProtocolFamily.BT_STANDARD
         val isSingleBatteryHeadset: Boolean
-            get() = isLogitech || isGenericBluetooth || this in setOf(
+            get() = isLogitech || isLogitechCenturion || isGenericBluetooth || this in setOf(
                 NOTHING_HEADPHONE_1, NOTHING_HEADPHONE_1_PRO, NOTHING_HEADPHONE_A,
                 CMF_HEADPHONE_PRO, CMF_NECKBAND_PRO, CMF_SPEAKER,
                 HUAWEI_FREEBUDS_STUDIO, HUAWEI_FREELACE_PRO, HUAWEI_FREELACE_PRO_2,
@@ -452,7 +458,7 @@ object BudsProtocol {
 
         val supportsAnc: Boolean
             get() = when {
-                !isSupported || isLogitech || isAirPods || isGenericBluetooth -> false
+                !isSupported || isLogitech || isLogitechCenturion || isAirPods || isGenericBluetooth -> false
                 isRealme -> this !in setOf(
                     BUDS_T110, BUDS_CLIP, BUDS_Q2, ONEPLUS_BUDS_CLIP, ONEPLUS_BUDS_Z,
                     OPPO_ENCO_BUDS, OPPO_ENCO_CLIP
@@ -480,6 +486,9 @@ object BudsProtocol {
                 isXiaomi -> supportsAnc && this != XIAOMI_REDMI_BUDS_6_ACTIVE
                 isBose -> supportsAnc && this != BOSE_QC_45_35
                 isSoundcore -> supportsAnc
+                isSennheiser -> supportsAnc
+                isJbl -> supportsAnc
+                isOneMore -> supportsAnc
                 isRealme -> this in setOf(
                     BUDS_T310, BUDS_T500, BUDS_T500_PRO, BUDS_AIR_3, BUDS_AIR_5, BUDS_AIR_5_PRO,
                     BUDS_AIR_6, BUDS_AIR_6_PRO, BUDS_AIR_7, BUDS_AIR_7_PRO, BUDS_AIR_8, BUDS_AIR_8_PRO,
@@ -488,7 +497,7 @@ object BudsProtocol {
                     OPPO_ENCO_X, OPPO_ENCO_X2, OPPO_ENCO_X3, OPPO_ENCO_X4,
                     OPPO_ENCO_AIR_3, OPPO_ENCO_AIR_4, OPPO_ENCO_AIR_5
                 )
-                this == GALAXY_BUDS_3_PRO || this == GALAXY_BUDS_4 -> true
+                this in setOf(GALAXY_BUDS_PRO, GALAXY_BUDS_2_PRO, GALAXY_BUDS_3_PRO, GALAXY_BUDS_4) -> true
                 else -> false
             }
 
@@ -502,15 +511,64 @@ object BudsProtocol {
                     HUAWEI_FREEBUDS_STUDIO, HUAWEI_FREELACE_PRO_2, HUAWEI_GENERIC
                 )
                 isRealme -> supportsAncLevel
+                isSennheiser -> supportsAnc
+                isSoundcore -> this in setOf(SOUNDCORE_LIBERTY_4_NC, SOUNDCORE_SPACE_Q45, SOUNDCORE_SPACE_A40, SOUNDCORE_GENERIC)
+                isOneMore -> supportsAnc
+                this == PIXEL_BUDS_PRO_2 -> true
                 this == GALAXY_BUDS_3_PRO || this == GALAXY_BUDS_4 -> true
                 else -> false
             }
 
+        val supportsAdaptiveAnc: Boolean
+            get() = supportsAncDynamic || isHuilianReplica
+
+        val supportsConversationDetection: Boolean
+            get() = this in setOf(
+                PIXEL_BUDS_PRO, PIXEL_BUDS_PRO_2,
+                GALAXY_BUDS_PRO, GALAXY_BUDS_2_PRO, GALAXY_BUDS_3_PRO, GALAXY_BUDS_4
+            )
+
+        val supportsTouchLock: Boolean
+            get() = isPixelBuds || isSennheiser || isSoundcore || isGalaxy
+
+        val supportsAmbientVolume: Boolean
+            get() = isSony || (isGalaxy && this != GALAXY_BUDS_LIVE)
+
+        val supportsWindNoiseReduction: Boolean
+            get() = isSennheiser || (isBose && this != BOSE_SPORT_OPEN)
+
+        val supportsAudioBalance: Boolean
+            get() = this == PIXEL_BUDS_PRO || this == PIXEL_BUDS_PRO_2
+
+        val supportsHardwareMono: Boolean
+            get() = this == PIXEL_BUDS_PRO || this == PIXEL_BUDS_PRO_2
+
+        val supportsHeadTracking: Boolean
+            get() = isSennheiser
+
+        val supportsBatteryProtection: Boolean
+            get() = isSennheiser || isLogitechCenturion
+
+        val supportsAncWithOneEarbud: Boolean
+            get() = this in setOf(
+                GALAXY_BUDS_PRO, GALAXY_BUDS_2, GALAXY_BUDS_2_PRO,
+                GALAXY_BUDS_FE, GALAXY_BUDS_3, GALAXY_BUDS_3_PRO, GALAXY_BUDS_4
+            )
+
+        val supportsFocusOnVoice: Boolean
+            get() = isSony || (isHuawei && supportsAnc) || (isXiaomi && supportsAnc)
+
+        val supportsProtocolSidetone: Boolean
+            get() = isBose || isJabra || isLogitechCenturion || (isGalaxy && this != GALAXY_BUDS)
+
+        val supportsProtocolAutoOff: Boolean
+            get() = isSennheiser || isBose || isJabra || isJbl || isLogitechCenturion
+
         val supportsEq: Boolean
             get() = when {
                 !isSupported || isLogitech || isAirPods || isGenericBluetooth -> false
-                isRealme || isHonorChoice || isNothing || isGalaxy || isSony || isXiaomi || isJbl ||
-                    isEdifier || isBaseus || isMoondrop || isMarshall || isOneMore || isEarFunEf || isTozo ||
+                isRealme || isHonorChoice || isNothing || isGalaxy || isSony || isXiaomi || isJbl || isJabra ||
+                    isLogitechCenturion || isEdifier || isBaseus || isMoondrop || isMarshall || isOneMore || isEarFunEf || isTozo ||
                     isHuilianReplica || isJieliReplica -> true
                 isHuawei -> this in setOf(
                     HUAWEI_FREEBUDS_5I, HUAWEI_FREEBUDS_6I, HUAWEI_FREEBUDS_PRO_2,
@@ -569,7 +627,12 @@ object BudsProtocol {
 
         val supportsSpatialAudio: Boolean
             get() = isRealme || isSennheiser || isJbl || isQcy || isEarFunEf || supportsNothingSpatial ||
-                this in setOf(SOUNDCORE_LIBERTY_4_NC, SOUNDCORE_SPACE_Q45, SOUNDCORE_SPACE_A40, SOUNDCORE_GENERIC, ONEMORE_AERO, ONEMORE_EVO)
+                this in setOf(
+                    SOUNDCORE_LIBERTY_4_NC, SOUNDCORE_SPACE_Q45, SOUNDCORE_SPACE_A40, SOUNDCORE_GENERIC,
+                    ONEMORE_AERO, ONEMORE_EVO,
+                    BOSE_QC_ULTRA_HEADPHONES, BOSE_QC_EARBUDS,
+                    GALAXY_BUDS_PRO, GALAXY_BUDS_2, GALAXY_BUDS_2_PRO, GALAXY_BUDS_3, GALAXY_BUDS_3_PRO, GALAXY_BUDS_4
+                )
 
         val supportsGameMode: Boolean
             get() = isRealme || (isNothing && this != CMF_SPEAKER) || isSoundcore || isXiaomi ||
@@ -584,7 +647,7 @@ object BudsProtocol {
 
         val supportsCustomEq: Boolean
             get() = isRealme || (isNothing && this != CMF_SPEAKER) || isXiaomi || isSony || isBose || isSoundcore ||
-                isSennheiser || isPixelBuds || isSoundPeats || isJieliReplica ||
+                isSennheiser || isPixelBuds || isJabra || isLogitechCenturion || isSoundPeats || isJieliReplica ||
                 (isOneMore && this != ONEMORE_FIT) || isEarFunEf || isTozo ||
                 (isHuawei && supportsEq && this != HUAWEI_FREEBUDS_SE_2)
 
@@ -592,7 +655,7 @@ object BudsProtocol {
             get() = isRealme || (isNothing && this != CMF_SPEAKER) || isGalaxy || isJieliReplica || isOneMore || isEarFun
 
         val supportsFirmwareRename: Boolean
-            get() = isBose || isMarshall || isHuilianReplica || isJieliReplica
+            get() = isBose || isMarshall || isLogitechCenturion || isHuilianReplica || isJieliReplica
 
         val supportsBassLevel: Boolean
             get() = isNothing && supportsDynamicAudio
@@ -652,6 +715,11 @@ object BudsProtocol {
                 defaultFreqs = listOf(60, 200, 1000, 4000, 12000),
                 minDb = -6, maxDb = 6, supportsMultipleProfiles = false
             )
+            isJabra -> CustomEqSpec(
+                bandLabels = listOf("60", "250", "1k", "4k", "8k"),
+                defaultFreqs = listOf(60, 250, 1000, 4000, 8000),
+                minDb = -6, maxDb = 6, supportsMultipleProfiles = false
+            )
             isSoundPeats || isJieliReplica -> CustomEqSpec(
                 bandLabels = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"),
                 defaultFreqs = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000),
@@ -672,11 +740,16 @@ object BudsProtocol {
                 defaultFreqs = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000),
                 minDb = -5, maxDb = 0, supportsMultipleProfiles = false
             )
+            isLogitechCenturion -> CustomEqSpec(
+                bandLabels = listOf("64", "250", "1k", "4k", "16k"),
+                defaultFreqs = listOf(64, 250, 1000, 4000, 16000),
+                minDb = -6, maxDb = 6, supportsMultipleProfiles = false
+            )
             else -> null
         }
 
         val supportsHighQualityAudio: Boolean
-            get() = isSoundPeats || isQcy || isOneMore || isTozo || this in setOf(
+            get() = isSony || isSoundPeats || isQcy || isOneMore || isTozo || this in setOf(
                 BUDS_T200, BUDS_T500_PRO, BUDS_AIR_5_PRO, BUDS_AIR_6, BUDS_AIR_6_PRO,
                 BUDS_AIR_7, BUDS_AIR_7_PRO, BUDS_AIR_8, BUDS_AIR_8_PRO,
                 ONEPLUS_BUDS_3, ONEPLUS_BUDS_4, ONEPLUS_BUDS_PRO_2, ONEPLUS_BUDS_PRO_3, ONEPLUS_BUDS_PRO_4,
@@ -694,9 +767,11 @@ object BudsProtocol {
             )
 
         val supportsDynamicAudio: Boolean
-            get() = this in setOf(
+            get() = isSennheiser || this in setOf(
                 BUDS_T200, BUDS_T310, BUDS_T500_PRO, BUDS_AIR_5_PRO, BUDS_AIR_6, BUDS_AIR_6_PRO,
-                BUDS_AIR_7, BUDS_AIR_7_PRO, BUDS_AIR_8, BUDS_AIR_8_PRO
+                BUDS_AIR_7, BUDS_AIR_7_PRO, BUDS_AIR_8, BUDS_AIR_8_PRO,
+                PIXEL_BUDS_PRO, PIXEL_BUDS_PRO_2,
+                XIAOMI_REDMI_BUDS_5_PRO, XIAOMI_REDMI_BUDS_6_PRO, XIAOMI_BUDS_GENERIC
             ) || (isNothing && this != NOTHING_EAR_1 && this != NOTHING_EAR_STICK)
 
         val supportsDualConnection: Boolean
@@ -727,6 +802,8 @@ object BudsProtocol {
                 HUAWEI_FREEBUDS_4I, HUAWEI_FREEBUDS_5I, HUAWEI_FREEBUDS_6I,
                 HUAWEI_FREEBUDS_PRO_2, HUAWEI_FREEBUDS_PRO_3, HUAWEI_FREEBUDS_PRO_5,
                 HUAWEI_FREECLIP, HUAWEI_FREECLIP_2, HUAWEI_FREEBUDS_STUDIO, HUAWEI_GENERIC,
+                GALAXY_BUDS_PRO, GALAXY_BUDS_2, GALAXY_BUDS_2_PRO, GALAXY_BUDS_FE,
+                GALAXY_BUDS_3, GALAXY_BUDS_3_PRO, GALAXY_BUDS_4,
                 XIAOMI_REDMI_BUDS_3_PRO, XIAOMI_REDMI_BUDS_5_PRO, XIAOMI_REDMI_BUDS_6_PRO, XIAOMI_BUDS_GENERIC
             )
 
@@ -734,7 +811,7 @@ object BudsProtocol {
             get() = this in setOf(
                 BUDS_AIR_7_PRO, BUDS_AIR_8_PRO,
                 XIAOMI_REDMI_BUDS_3_PRO, XIAOMI_REDMI_BUDS_5_PRO, XIAOMI_REDMI_BUDS_6_PRO, XIAOMI_BUDS_GENERIC
-            ) || isBose || isSennheiser
+            ) || isBose || isSennheiser || isLogitechCenturion
 
         val supportsUseTime: Boolean get() = isRealme
 
@@ -757,7 +834,15 @@ object BudsProtocol {
                 if (name.isNullOrBlank()) return UNKNOWN
                 val n = name.lowercase().replace(Regex("\\s+"), " ").trim()
 
-                // 0. Logitech G733 / G435 (Bluetooth & USB product names)
+                // 0. Logitech G733 / G435 / Zone Vibe (Bluetooth & USB product names)
+                if (n.contains("zone vibe")) {
+                    return when {
+                        n.contains("100") -> LOGITECH_ZONE_VIBE_100
+                        n.contains("125") -> LOGITECH_ZONE_VIBE_125
+                        n.contains("130") -> LOGITECH_ZONE_VIBE_130
+                        else -> LOGITECH_ZONE_VIBE_WIRELESS
+                    }
+                }
                 if (n.contains("g435") || n.contains("logitech g435")) return LOGITECH_G435
                 if (n.contains("g733") || n.contains("logitech g733")) return LOGITECH_G733
 
@@ -1123,6 +1208,7 @@ object BudsProtocol {
 
     enum class AncMode(val modeByte: Byte, @StringRes val titleRes: Int) {
         NOISE_REDUCTION(0x08, R.string.anc_noise_reduction),
+        ADAPTIVE(0x0A, R.string.anc_adaptive),
         OFF(0x01, R.string.anc_off),
         TRANSPARENCY(0x02, R.string.anc_transparency);
 
@@ -1130,7 +1216,8 @@ object BudsProtocol {
             fun fromByte(b: Byte): AncMode? = when (b.toInt() and 0xFF) {
                 0x01 -> OFF
                 0x02 -> TRANSPARENCY
-                0x04, 0x07, 0x08, 0x0A -> NOISE_REDUCTION
+                0x0A -> ADAPTIVE
+                0x04, 0x07, 0x08 -> NOISE_REDUCTION
                 else -> null
             }
 
@@ -1344,6 +1431,20 @@ object BudsProtocol {
         val sidetoneLevel: Int? = null,
         val lightsEnabled: Boolean? = null,
         val inactiveMinutes: Int? = null,
+        // Extended multi-protocol features (Pixel Buds Pro 2, Galaxy, Sony, Sennheiser, Bose, Soundcore, Jabra, JBL, Xiaomi, Huawei)
+        val conversationDetection: Boolean? = null,
+        val touchControlsLocked: Boolean? = null,
+        val ambientVolume: Int? = null,
+        val ambientVolumeMax: Int = 20,
+        val focusOnVoice: Boolean? = null,
+        val windNoiseReduction: Boolean? = null,
+        val audioBalance: Int? = null,         // -100..+100 (Pixel Buds volume_asymmetry)
+        val hardwareMonoAudio: Boolean? = null, // Pixel Buds sum_to_mono
+        val headTracking: Boolean? = null,
+        val batteryProtection: Boolean? = null,
+        val ancWithOneEarbud: Boolean? = null,
+        val protocolSidetone: Boolean? = null,
+        val protocolAutoOffMinutes: Int? = null,
         // True when vendor protocol (e.g. JBL GATT / SPP) was unavailable and we fell back to standard BT HFP/BAS battery
         val isStandardBluetoothFallback: Boolean = false,
         // True when Google Fast Pair (0xFE2C) BLE advertisement enriched battery telemetry

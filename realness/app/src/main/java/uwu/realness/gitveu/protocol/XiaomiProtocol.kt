@@ -29,6 +29,8 @@ object XiaomiProtocol {
     const val CFG_MULTIPOINT: Int = 0x04
     const val CFG_EQ_PRESET: Int = 0x07
     const val CFG_EFFECT_STRENGTH: Int = 0x0B
+    const val CFG_ADAPTIVE_ANC: Int = 0x25
+    const val CFG_ADAPTIVE_SOUND: Int = 0x29
     const val CFG_LOW_LATENCY: Int = 0x2F
     const val CFG_CUSTOM_EQ: Int = 0x37
 
@@ -259,11 +261,21 @@ object XiaomiProtocol {
     fun buildAncSet(mode: BudsProtocol.AncMode): ByteArray {
         val m: Byte = when (mode) {
             BudsProtocol.AncMode.OFF -> 0x00
-            BudsProtocol.AncMode.NOISE_REDUCTION -> 0x01
+            BudsProtocol.AncMode.NOISE_REDUCTION,
+            BudsProtocol.AncMode.ADAPTIVE -> 0x01
             BudsProtocol.AncMode.TRANSPARENCY -> 0x02
         }
         return buildRequest(OP_ANC, byteArrayOf(0x02, 0x04, m))
     }
+
+    fun buildAdaptiveAncSet(enabled: Boolean): ByteArray =
+        buildSetConfig(CFG_ADAPTIVE_ANC, byteArrayOf(if (enabled) 0x01 else 0x00))
+
+    fun buildAdaptiveSoundSet(enabled: Boolean): ByteArray =
+        buildSetConfig(CFG_ADAPTIVE_SOUND, byteArrayOf(if (enabled) 0x01 else 0x00))
+
+    fun buildTransparencyVoiceSet(voiceBoost: Boolean): ByteArray =
+        buildSetConfig(CFG_EFFECT_STRENGTH, byteArrayOf(0x02, if (voiceBoost) 0x01 else 0x00))
 
     fun buildAncStrengthSet(level: HuaweiProtocol.AncLevel): ByteArray {
         val code: Byte = when (level) {

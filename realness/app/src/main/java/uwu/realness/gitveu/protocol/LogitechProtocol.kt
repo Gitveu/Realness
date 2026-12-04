@@ -20,11 +20,24 @@ object LogitechProtocol {
     // Logitech G435 Lightspeed USB dongle
     const val G435_PID = 0x0ACB
 
-    fun modelFromUsbIds(vendorId: Int, productId: Int): BudsProtocol.BudsModel? {
+    // Logitech Zone Vibe / Zone Receiver USB dongles & direct USB
+    val ZONE_VIBE_PIDS = setOf(0x0A90, 0x0AF0, 0x0AEA, 0x0AEB, 0x0AEC, 0x0AED, 0x0AEE, 0x0AEF, 0x0328)
+
+    fun modelFromUsbIds(vendorId: Int, productId: Int, productName: String? = null): BudsProtocol.BudsModel? {
         if (vendorId != VENDOR_LOGITECH) return null
+        val n = productName?.lowercase() ?: ""
+        if (n.contains("zone vibe")) {
+            return when {
+                n.contains("100") -> BudsProtocol.BudsModel.LOGITECH_ZONE_VIBE_100
+                n.contains("125") -> BudsProtocol.BudsModel.LOGITECH_ZONE_VIBE_125
+                n.contains("130") -> BudsProtocol.BudsModel.LOGITECH_ZONE_VIBE_130
+                else -> BudsProtocol.BudsModel.LOGITECH_ZONE_VIBE_WIRELESS
+            }
+        }
         return when (productId) {
             in G733_PIDS -> BudsProtocol.BudsModel.LOGITECH_G733
             G435_PID -> BudsProtocol.BudsModel.LOGITECH_G435
+            in ZONE_VIBE_PIDS -> BudsProtocol.BudsModel.LOGITECH_ZONE_VIBE_WIRELESS
             else -> null
         }
     }

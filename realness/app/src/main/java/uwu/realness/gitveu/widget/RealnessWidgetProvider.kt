@@ -168,7 +168,7 @@ class RealnessWidgetProvider : AppWidgetProvider() {
                     R.id.widget_anc_icon_nr,
                     R.id.widget_anc_label_nr,
                     R.drawable.ic_widget_anc,
-                    snap.ancMode == BudsProtocol.AncMode.NOISE_REDUCTION
+                    snap.ancMode == BudsProtocol.AncMode.NOISE_REDUCTION || snap.ancMode == BudsProtocol.AncMode.ADAPTIVE
                 )
                 styleTile(
                     R.id.widget_anc_btn_off,

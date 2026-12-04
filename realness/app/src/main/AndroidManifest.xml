@@ -32,6 +32,10 @@
     <uses-permission
         android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Optional ADB-grantable permission for Android 10+ protected master_mono key -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- In-app GitHub Releases updater & APK install -->
     <uses-permission

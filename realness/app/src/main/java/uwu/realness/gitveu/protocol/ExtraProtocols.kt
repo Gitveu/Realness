@@ -16,21 +16,61 @@ object SennheiserProtocol {
     const val TYPE_RESPONSE: Int = 2
 
     const val CMD_REGISTER_NOTIFY: Int = 0x0007
+    const val CMD_SET_WEAR_DETECT: Int = 0x0400
+    const val CMD_GET_WEAR_DETECT: Int = 0x0401
+    const val CMD_SET_TIMER: Int = 0x0600
+    const val CMD_GET_TIMER: Int = 0x0601
     const val CMD_GET_CHARGING: Int = 0x0602
     const val CMD_GET_BATTERY: Int = 0x0603
+    const val CMD_SET_BATTERY_PROT: Int = 0x060A
+    const val CMD_GET_BATTERY_PROT: Int = 0x060B
     const val CMD_SET_AUTO_ANSWER: Int = 0x080A
     const val CMD_GET_AUTO_ANSWER: Int = 0x080B
     const val CMD_SET_AUTO_PAUSE: Int = 0x080C
     const val CMD_GET_AUTO_PAUSE: Int = 0x080D
-    const val CMD_SET_TRANSPARENT: Int = 0x1804
-    const val CMD_GET_TRANSPARENT: Int = 0x1805
-    const val CMD_SET_ANC_ENABLED: Int = 0x1A04
-    const val CMD_GET_ANC_ENABLED: Int = 0x1A05
     const val CMD_GET_EQ_CONFIG: Int = 0x1000
     const val CMD_SET_EQ_BAND: Int = 0x1001
     const val CMD_GET_EQ_GAINS: Int = 0x1003
+    const val CMD_SET_BASS_BOOST: Int = 0x1008
+    const val CMD_GET_BASS_BOOST: Int = 0x1009
+    const val CMD_SET_TOUCH_CTRL: Int = 0x1606
+    const val CMD_GET_TOUCH_CTRL: Int = 0x1607
+    const val CMD_SET_TRANSPARENT: Int = 0x1804
+    const val CMD_GET_TRANSPARENT: Int = 0x1805
+    const val CMD_SET_ANC_MODE: Int = 0x1A00
+    const val CMD_GET_ANC_MODES: Int = 0x1A01
+    const val CMD_SET_ANC_LEVEL: Int = 0x1A02
+    const val CMD_GET_ANC_LEVEL: Int = 0x1A03
+    const val CMD_SET_ANC_ENABLED: Int = 0x1A04
+    const val CMD_GET_ANC_ENABLED: Int = 0x1A05
+    const val CMD_SET_HEAD_TRACK: Int = 0x3602
+    const val CMD_GET_HEAD_TRACK: Int = 0x3603
     const val CMD_SET_SPATIAL: Int = 0x3604
     const val CMD_GET_SPATIAL: Int = 0x3605
+
+    const val ANC_MODE_ANTI_WIND: Byte = 0x01
+    const val ANC_MODE_ADAPTIVE: Byte = 0x03
+
+    fun buildAncModeSet(modeId: Byte, value: Byte): ByteArray =
+        buildPacket(CMD_SET_ANC_MODE, byteArrayOf(modeId, value))
+
+    fun buildAncLevelSet(level: HuaweiProtocol.AncLevel): ByteArray {
+        // Sennheiser GAIA 0x1A02: 0 = max ANC, 100 = min ANC (inverted strength)
+        val raw: Byte = when (level) {
+            HuaweiProtocol.AncLevel.ULTRA, HuaweiProtocol.AncLevel.DYNAMIC -> 0
+            HuaweiProtocol.AncLevel.GENERAL -> 40
+            HuaweiProtocol.AncLevel.COMFORT -> 75
+        }
+        return buildPacket(CMD_SET_ANC_LEVEL, byteArrayOf(raw))
+    }
+
+    fun buildAutoOffSet(minutes: Int): ByteArray {
+        val secs = (minutes.coerceAtLeast(0)) * 60
+        return buildPacket(
+            CMD_SET_TIMER,
+            byteArrayOf(0x00, 0x00, ((secs ushr 8) and 0xFF).toByte(), (secs and 0xFF).toByte())
+        )
+    }
 
     fun buildEqGainsReq(): ByteArray = buildPacket(CMD_GET_EQ_GAINS, byteArrayOf(0x00))
     fun buildEqBandSet(bandIdx: Int, gainDb: Int): ByteArray =
@@ -92,9 +132,21 @@ object JabraProtocol {
     const val TYPE_REPLY: Int = 0xC0
 
     const val FEAT_BATTERY: Int = 0x1202
+    const val FEAT_SIDETONE: Int = 0x137C
+    const val FEAT_EQ_CURVE: Int = 0x137D
     const val FEAT_EQ_MODE: Int = 0x137E
     const val FEAT_NOISE_MODE: Int = 0x1387
+    const val FEAT_SLEEP: Int = 0x1390
     const val FEAT_AMBIENCE: Int = 0x13BE
+
+    private val CURVE_HEAD = byteArrayOf(0x05, 0x00, 0x00, 0x00, 0x00, 0xB4.toByte())
+    private val CURVE_BAND_TAILS = arrayOf(
+        byteArrayOf(0x06, 0xC2.toByte(), 0x02, 0xEE.toByte()),
+        byteArrayOf(0x06, 0x76, 0x0B, 0xB8.toByte()),
+        byteArrayOf(0x06, 0x29, 0x2E, 0xE0.toByte()),
+        byteArrayOf(0x06, 0x3D, 0x59, 0x10),
+        byteArrayOf(0x08, 0x28)
+    )
 
     private val seqCounter = AtomicInteger(1)
 
@@ -115,12 +167,62 @@ object JabraProtocol {
     fun buildBatteryReq(): ByteArray = buildPacket(TYPE_QUERY, FEAT_BATTERY)
     fun buildAmbienceReq(): ByteArray = buildPacket(TYPE_QUERY, FEAT_AMBIENCE, byteArrayOf(0x01))
     fun buildNoiseModeReq(): ByteArray = buildPacket(TYPE_QUERY, FEAT_NOISE_MODE)
+    fun buildSidetoneReq(): ByteArray = buildPacket(TYPE_QUERY, FEAT_SIDETONE)
+    fun buildSleepReq(): ByteArray = buildPacket(TYPE_QUERY, FEAT_SLEEP)
+    fun buildEqModeReq(): ByteArray = buildPacket(TYPE_QUERY, FEAT_EQ_MODE)
+    fun buildEqCurveReq(): ByteArray = buildPacket(TYPE_QUERY, FEAT_EQ_CURVE, byteArrayOf(0x00))
+
+    fun buildSidetoneSet(enabled: Boolean, level0to5: Int = 3): ByteArray {
+        val flag: Byte = if (enabled) 0x00 else 0x01
+        val gainDb: Byte = ((level0to5.coerceIn(0, 5) - 3) * 3).toByte()
+        return buildPacket(TYPE_CMD, FEAT_SIDETONE, byteArrayOf(flag, gainDb))
+    }
+
+    fun buildSleepSet(minutes: Int): ByteArray =
+        buildPacket(TYPE_CMD, FEAT_SLEEP, byteArrayOf((minutes.coerceAtLeast(0) / 15).toByte()))
+
+    fun buildCustomEqPackets(gainsDb: List<Int>): List<ByteArray> {
+        val curve = ByteArrayOutputStream()
+        curve.write(CURVE_HEAD)
+        var allZero = true
+        for (band in 0 until 5) {
+            val db = gainsDb.getOrElse(band) { 0 }.coerceIn(-6, 6)
+            if (db != 0) allZero = false
+            val raw = db * 60 // Jabra 1/60 dB signed 16-bit BE
+            curve.write((raw ushr 8) and 0xFF)
+            curve.write(raw and 0xFF)
+            curve.write(CURVE_BAND_TAILS[band])
+        }
+        return if (allZero) {
+            listOf(
+                buildPacket(TYPE_CMD, FEAT_EQ_MODE, byteArrayOf(0x01)),
+                buildPacket(TYPE_CMD, FEAT_EQ_CURVE, curve.toByteArray()),
+                buildPacket(TYPE_CMD, FEAT_EQ_MODE, byteArrayOf(0x00))
+            )
+        } else {
+            listOf(
+                buildPacket(TYPE_CMD, FEAT_EQ_MODE, byteArrayOf(0x01)),
+                buildPacket(TYPE_CMD, FEAT_EQ_CURVE, curve.toByteArray())
+            )
+        }
+    }
+
+    fun buildEqPresetPackets(preset: BudsProtocol.EqPreset): List<ByteArray> {
+        val gains = when (preset) {
+            BudsProtocol.EqPreset.ORIGINAL_SOUND -> listOf(0, 0, 0, 0, 0)
+            BudsProtocol.EqPreset.SERENADE -> listOf(-4, 0, 0, 1, -2)      // Speech
+            BudsProtocol.EqPreset.DEEP_BASS -> listOf(4, -2, 0, 0, 0)     // Bass boost
+            BudsProtocol.EqPreset.PURE_BASS -> listOf(3, 0, -2, -1, 3)    // Energize
+        }
+        return buildCustomEqPackets(gains)
+    }
 
     fun buildAmbienceSet(mode: BudsProtocol.AncMode): ByteArray {
         val m: Byte = when (mode) {
             BudsProtocol.AncMode.OFF -> 0x01
             BudsProtocol.AncMode.TRANSPARENCY -> 0x02
-            BudsProtocol.AncMode.NOISE_REDUCTION -> 0x04
+            BudsProtocol.AncMode.NOISE_REDUCTION,
+            BudsProtocol.AncMode.ADAPTIVE -> 0x04
         }
         return buildPacket(TYPE_CMD, FEAT_AMBIENCE, byteArrayOf(0x01, m))
     }
@@ -128,7 +230,8 @@ object JabraProtocol {
     fun buildNoiseModeSet(mode: BudsProtocol.AncMode): ByteArray {
         val m: Byte = when (mode) {
             BudsProtocol.AncMode.OFF -> 0x00
-            BudsProtocol.AncMode.NOISE_REDUCTION -> 0x01
+            BudsProtocol.AncMode.NOISE_REDUCTION,
+            BudsProtocol.AncMode.ADAPTIVE -> 0x01
             BudsProtocol.AncMode.TRANSPARENCY -> 0x03
         }
         return buildPacket(TYPE_CMD, FEAT_NOISE_MODE, byteArrayOf(m))
@@ -206,8 +309,30 @@ object PixelBudsProtocol {
     val METHOD_SUB_SETTINGS: Long = hash65599("SubscribeToSettingsChanges")
 
     const val SETTING_OHD: Int = 2
+    const val SETTING_GESTURE: Int = 4
     const val SETTING_MULTIPOINT: Int = 11
+    const val SETTING_ANC_LOOP: Int = 12
     const val SETTING_ANC: Int = 13
+    const val SETTING_VOLUME_EQ: Int = 15
+    const val SETTING_USER_EQ: Int = 16
+    const val SETTING_ASYMMETRY: Int = 17
+    const val SETTING_MONO: Int = 19
+    const val SETTING_SPEECH_DETECTION: Int = 22
+
+    const val ANC_OFF: Long = 1L
+    const val ANC_ACTIVE: Long = 2L
+    const val ANC_AWARE: Long = 3L
+    const val ANC_ADAPTIVE: Long = 4L
+
+    fun balanceFromRaw(raw: Int): Int {
+        val v = raw ushr 1
+        return if ((raw and 1) != 0) (v + 1).coerceIn(-100, 100) else (-v).coerceIn(-100, 100)
+    }
+
+    fun balanceToRaw(balance: Int): Long {
+        val b = balance.coerceIn(-100, 100)
+        return (if (b > 0) ((b - 1) shl 1) or 1 else (-b) shl 1).toLong()
+    }
 
     data class RpcPacket(
         val type: Int = 0,
@@ -309,8 +434,6 @@ object PixelBudsProtocol {
         putBytesField(msg, 4, sv.toByteArray())
         return buildRpcFrame(channel, METHOD_WRITE_SETTING, msg.toByteArray())
     }
-
-    const val SETTING_USER_EQ: Int = 16
 
     fun buildWriteUserEq(channel: Int, gainsDb: List<Int>): ByteArray {
         val eq = ByteArrayOutputStream()
@@ -440,6 +563,7 @@ object JblProtocol {
     const val CMD_STATUS_RET: Int = 0x22
     const val CMD_BATTERY: Int = 0x25
     const val CMD_ANC_SWITCH: Int = 0x31
+    const val CMD_AUTO_OFF: Int = 0x33
     const val CMD_AUTO_PLAY: Int = 0x35
     const val CMD_EQ_PRESET: Int = 0x40
     const val CMD_NOISE: Int = 0x91
@@ -458,12 +582,29 @@ object JblProtocol {
 
     fun buildBatteryReq(): ByteArray = buildPacket(CMD_BATTERY)
     fun buildNoiseReq(): ByteArray = buildPacket(CMD_NOISE, byteArrayOf(0x11))
+    fun buildAncTuningReq(): ByteArray = buildPacket(CMD_NOISE, byteArrayOf(0x21))
     fun buildStatusReq(field: Byte): ByteArray = buildPacket(CMD_STATUS_GET, byteArrayOf(field))
 
     fun buildAncSet(mode: BudsProtocol.AncMode): ByteArray {
-        val anc: Byte = if (mode == BudsProtocol.AncMode.NOISE_REDUCTION) 0x01 else 0x00
+        val anc: Byte = if (mode == BudsProtocol.AncMode.NOISE_REDUCTION || mode == BudsProtocol.AncMode.ADAPTIVE) 0x01 else 0x00
         val amb: Byte = if (mode == BudsProtocol.AncMode.TRANSPARENCY) 0x01 else 0x00
         return buildPacket(CMD_NOISE, byteArrayOf(0x10, 0x01, anc, 0x02, amb, 0x03, 0x00))
+    }
+
+    fun buildAncLevelSet(level: HuaweiProtocol.AncLevel): ByteArray {
+        // JBL ANC tuning manual level 1..7 (slot 0x04)
+        val lvl: Byte = when (level) {
+            HuaweiProtocol.AncLevel.COMFORT -> 0x02
+            HuaweiProtocol.AncLevel.GENERAL -> 0x04
+            HuaweiProtocol.AncLevel.ULTRA, HuaweiProtocol.AncLevel.DYNAMIC -> 0x07
+        }
+        return buildPacket(CMD_NOISE, byteArrayOf(0x20, 0x04, lvl))
+    }
+
+    fun buildAutoOffSet(minutes: Int): ByteArray {
+        val on: Byte = if (minutes > 0) 0x01 else 0x00
+        val mins = minutes.coerceIn(0, 240).toByte()
+        return buildPacket(CMD_AUTO_OFF, byteArrayOf(on, mins))
     }
 
     fun buildEqSet(preset: BudsProtocol.EqPreset): ByteArray {

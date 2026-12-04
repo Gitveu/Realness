@@ -57,6 +57,12 @@ enum class RenameScope {
     RESET
 }
 
+enum class MonoAudioResult {
+    SUCCESS,
+    NEEDS_WRITE_SETTINGS,
+    BLOCKED_BY_OS_SECURITY
+}
+
 enum class SystemDeviceStatus {
     NO_PERMISSIONS,
     NO_PAIRED_DEVICE,
@@ -195,7 +201,11 @@ class BudsViewModel(application: Application) : AndroidViewModel(application) {
     private fun readSystemMonoAudio(): Boolean = try {
         Settings.System.getInt(getApplication<Application>().contentResolver, "master_mono", 0) == 1
     } catch (_: Throwable) {
-        false
+        try {
+            Settings.Secure.getInt(getApplication<Application>().contentResolver, "master_mono", 0) == 1
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
@@ -894,6 +904,20 @@ class BudsViewModel(application: Application) : AndroidViewModel(application) {
         bleManager.refreshAutoAnswer()
     }
 
+    // Extended multi-protocol controls
+    fun setConversationDetection(enabled: Boolean) = bleManager.setConversationDetection(enabled)
+    fun setTouchControlsLocked(locked: Boolean) = bleManager.setTouchControlsLocked(locked)
+    fun setAmbientVolume(level: Int) = bleManager.setAmbientVolume(level)
+    fun setFocusOnVoice(enabled: Boolean) = bleManager.setFocusOnVoice(enabled)
+    fun setWindNoiseReduction(enabled: Boolean) = bleManager.setWindNoiseReduction(enabled)
+    fun setAudioBalance(balance: Int) = bleManager.setAudioBalance(balance)
+    fun setHardwareMonoAudio(enabled: Boolean) = bleManager.setHardwareMonoAudio(enabled)
+    fun setHeadTracking(enabled: Boolean) = bleManager.setHeadTracking(enabled)
+    fun setBatteryProtection(enabled: Boolean) = bleManager.setBatteryProtection(enabled)
+    fun setAncWithOneEarbud(enabled: Boolean) = bleManager.setAncWithOneEarbud(enabled)
+    fun setProtocolSidetone(enabled: Boolean) = bleManager.setProtocolSidetone(enabled)
+    fun setProtocolAutoOffMinutes(minutes: Int) = bleManager.setProtocolAutoOffMinutes(minutes)
+
     // Logitech G733 USB-OTG controls
     fun setSidetone(level: Int) {
         usbManager.setG733Sidetone(level)
@@ -963,21 +987,48 @@ class BudsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Toggles Android system Mono Audio (`master_mono` 0/1).
-     * Returns true if toggled successfully, or false when WRITE_SETTINGS permission must be granted.
+     * Sets Android system Mono Audio (`master_mono` 0/1).
+     * On Google Pixel Buds Pro / Pro 2 (when connected), toggles hardware `sum_to_mono` directly without OS permissions.
+     * Distinguishes missing WRITE_SETTINGS from Android 10+ protected-key rejection (BLOCKED_BY_OS_SECURITY)
+     * so the UI never loops back to "Modify system settings" when permission is already granted.
      */
-    fun toggleMonoAudio(): Boolean {
-        val ctx = getApplication<Application>()
-        if (!Settings.System.canWrite(ctx)) return false
-        val target = !readSystemMonoAudio()
-        return try {
-            val ok = Settings.System.putInt(ctx.contentResolver, "master_mono", if (target) 1 else 0)
-            if (ok) _monoAudioEnabled.value = target
-            ok
-        } catch (_: Throwable) {
-            false
+    fun setMonoAudio(enabled: Boolean): MonoAudioResult {
+        if (connectionState.value == BleConnectionState.CONNECTED && _detectedModel.value.supportsHardwareMono) {
+            bleManager.setHardwareMonoAudio(enabled)
+            return MonoAudioResult.SUCCESS
         }
+        val ctx = getApplication<Application>()
+        val targetInt = if (enabled) 1 else 0
+        // Try writing immediately first (succeeds if WRITE_SECURE_SETTINGS was granted via ADB or on permissive OEMs)
+        try {
+            if (Settings.System.putInt(ctx.contentResolver, "master_mono", targetInt)) {
+                _monoAudioEnabled.value = enabled
+                return MonoAudioResult.SUCCESS
+            }
+        } catch (_: Throwable) {}
+
+        if (!Settings.System.canWrite(ctx)) {
+            return MonoAudioResult.NEEDS_WRITE_SETTINGS
+        }
+
+        // WRITE_SETTINGS is granted, retry Settings.System and fallback Settings.Secure
+        try {
+            if (Settings.System.putInt(ctx.contentResolver, "master_mono", targetInt)) {
+                _monoAudioEnabled.value = enabled
+                return MonoAudioResult.SUCCESS
+            }
+        } catch (_: Throwable) {}
+        try {
+            if (Settings.Secure.putInt(ctx.contentResolver, "master_mono", targetInt)) {
+                _monoAudioEnabled.value = enabled
+                return MonoAudioResult.SUCCESS
+            }
+        } catch (_: Throwable) {}
+
+        return MonoAudioResult.BLOCKED_BY_OS_SECURITY
     }
+
+    fun toggleMonoAudio(): MonoAudioResult = setMonoAudio(!readSystemMonoAudio())
 
     /**
      * Generates a complete diagnostics profile (.txt) containing SDP UUIDs, GATT tables,

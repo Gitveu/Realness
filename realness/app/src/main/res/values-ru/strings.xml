@@ -73,9 +73,12 @@
 
     <!-- Noise Cancellation (ANC) -->
     <string name="section_anc">Шумоподавление</string>
-    <string name="anc_noise_reduction">Шумоподавление</string>
+    <string name="anc_noise_reduction">Шумодав</string>
+    <string name="anc_adaptive">Адаптивный</string>
     <string name="anc_off">Выкл.</string>
     <string name="anc_transparency">Прозрачность</string>
+    <string name="anc_ambient_volume">Уровень прозрачности</string>
+    <string name="anc_focus_voice">Усиление голоса</string>
     <string name="anc_level_comfort">Комфорт</string>
     <string name="anc_level_general">Обычный</string>
     <string name="anc_level_ultra">Ультра</string>
@@ -195,8 +198,11 @@
     <string name="high_quality_audio_desc">Кодек LDAC, обеспечивающий превосходное качество звука.</string>
     <string name="high_quality_audio_desc_lhdc">Воспроизводите аудио в высоком разрешении LHDC 5.0.</string>
     <string name="high_quality_audio_desc_huawei">Приоритет качества звука над стабильностью соединения.</string>
+    <string name="high_quality_audio_desc_sony">Улучшение качества сжатой музыки DSEE.</string>
     <string name="dynamic_audio_title">Динамическое аудио</string>
     <string name="dynamic_audio_desc">Динамически усиливает басы и глубину звучания.</string>
+    <string name="dynamic_audio_desc_pixel">Volume EQ автоматически выравнивает басы и высокие на низкой громкости.</string>
+    <string name="dynamic_audio_desc_sennheiser">Аппаратное усиление низких частот на гарнитуре.</string>
     <string name="ultra_bass_title">Оптимизация баса</string>
     <string name="ultra_bass_desc">Усиливает низкие частоты на наушниках Nothing / CMF.</string>
     <string name="ultra_bass_status_on">Вкл · Уровень %1$d</string>
@@ -348,9 +354,37 @@
 
     <!-- Fast Pair, Mono Audio, AutoEQ Catalog & Diagnostics -->
     <string name="badge_fast_pair">Fast Pair</string>
+    <string name="mono_audio_title">Моно-аудио</string>
+    <string name="mono_audio_desc">Объединяет левый и правый каналы в один моно-сигнал.</string>
+    <string name="mono_audio_desc_hw">Аппаратный моно-режим наушников (без системных разрешений Android).</string>
     <string name="mono_audio_on">Моно ВКЛ</string>
     <string name="mono_audio_off">Моно</string>
-    <string name="mono_audio_perm_toast">Разрешите изменение системных настроек для переключения моно в 1 клик.</string>
+    <string name="mono_audio_perm_toast">Разрешите изменение системных настроек для переключения моно.</string>
+    <string name="mono_audio_blocked_title">Ограничение Android для моно-аудио</string>
+    <string name="mono_audio_blocked_msg">Android 10+ блокирует изменение системного ключа master_mono сторонними приложениями даже при выданном разрешении «Изменение системных настроек». Переключите моно в «Спец. возможностях → Аудио» или разблокируйте переключение в realness через ADB:</string>
+    <string name="mono_audio_open_accessibility">Спец. возможности</string>
+    <string name="mono_audio_copy_adb">Скопировать ADB</string>
+    <string name="mono_audio_adb_copied">Команда ADB скопирована</string>
+    <string name="conv_detect_title">Распознавание речи</string>
+    <string name="conv_detect_desc">Автоматически снижает громкость и включает прозрачность, когда вы говорите.</string>
+    <string name="wind_noise_title">Подавление шума ветра</string>
+    <string name="wind_noise_desc">Убирает задувание ветра в микрофонах шумоподавления.</string>
+    <string name="touch_lock_title">Блокировка сенсоров</string>
+    <string name="touch_lock_desc">Отключает сенсорное управление для защиты от случайных нажатий.</string>
+    <string name="audio_balance_title">Баланс звука (Л / П)</string>
+    <string name="audio_balance_center">Центр</string>
+    <string name="audio_balance_left">Л %d%%</string>
+    <string name="audio_balance_right">П %d%%</string>
+    <string name="head_tracking_title">Отслеживание головы</string>
+    <string name="head_tracking_desc">Удерживает пространственный звук при повороте головы.</string>
+    <string name="battery_protection_title">Защита батареи</string>
+    <string name="battery_protection_desc">Щадящий режим зарядки для продления срока службы аккумулятора.</string>
+    <string name="anc_one_earbud_title">Шумодав в одном наушнике</string>
+    <string name="anc_one_earbud_desc">Разрешает включать ANC, когда надет только один наушник.</string>
+    <string name="sidetone_calls_title">Самопрослушивание (Sidetone)</string>
+    <string name="sidetone_calls_desc">Позволяет естественно слышать собственный голос во время звонков.</string>
+    <string name="auto_power_off_title">Автоотключение</string>
+    <string name="auto_power_off_desc">Автоматически выключает наушники при бездействии.</string>
     <string name="diagnostics_export_btn">Экспорт диагностики</string>
     <string name="diagnostics_share_title">Поделиться профилем диагностики realness</string>
     <string name="diagnostics_export_error">Не удалось создать отчёт диагностики</string>

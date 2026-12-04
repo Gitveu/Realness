@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>realness 2.2-pre.2</AssemblyName>
+    <RootNamespace>RealnessDesktop</RootNamespace>
+    <Version>2.2.0.25</Version>
+    <AssemblyVersion>2.2.0.25</AssemblyVersion>
+    <FileVersion>2.2.0.25</FileVersion>
+    <Product>realness</Product>
+    <Company>Gitveu</Company>
+    <Description>Open-source multi-brand Bluetooth &amp; USB headset companion for Windows</Description>
+    <ApplicationIcon>Assets\realness.ico</ApplicationIcon>
+    <PlatformTarget>x64</PlatformTarget>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+</Project>

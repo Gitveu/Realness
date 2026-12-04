@@ -30,12 +30,20 @@ object GalaxyProtocol {
     // Команды (msgId)
     const val MSG_STATUS_UPDATED: Int = 0x60
     const val MSG_EXTENDED_STATUS_UPDATED: Int = 0x61
+    const val MSG_PAUSE_ONE_BUD_REMOVED: Int = 0x6C
+    const val MSG_SET_ANC_ONE_EARBUD: Int = 0x6F
     const val MSG_NOISE_CONTROLS_UPDATE: Int = 0x77
     const val MSG_NOISE_CONTROLS: Int = 0x78
+    const val MSG_DETECT_CONVERSATIONS: Int = 0x7A
+    const val MSG_SET_SPATIAL_AUDIO: Int = 0x7C
     const val MSG_SET_AMBIENT: Int = 0x80
     const val MSG_AMBIENT_UPDATE: Int = 0x81
+    const val MSG_NOISE_REDUCTION_LEVEL: Int = 0x83
+    const val MSG_AMBIENT_VOLUME: Int = 0x84
     const val MSG_SET_EQUALIZER: Int = 0x86
     const val MSG_MANAGER_INFO: Int = 0x88
+    const val MSG_SET_SIDETONE: Int = 0x8B
+    const val MSG_LOCK_TOUCHPAD: Int = 0x90
     const val MSG_SET_NOISE_REDUCTION: Int = 0x98
     const val MSG_NOISE_REDUCTION_UPDATE: Int = 0x9B
     const val MSG_SET_SEAMLESS_CONNECTION: Int = 0xAF
@@ -113,7 +121,7 @@ object GalaxyProtocol {
         val legacy = model == BudsProtocol.BudsModel.GALAXY_BUDS
         return when (model) {
             BudsProtocol.BudsModel.GALAXY_BUDS_LIVE -> {
-                val on: Byte = if (mode == BudsProtocol.AncMode.NOISE_REDUCTION) 0x01 else 0x00
+                val on: Byte = if (mode == BudsProtocol.AncMode.NOISE_REDUCTION || mode == BudsProtocol.AncMode.ADAPTIVE) 0x01 else 0x00
                 buildPacket(MSG_SET_NOISE_REDUCTION, byteArrayOf(on), false)
             }
             BudsProtocol.BudsModel.GALAXY_BUDS,
@@ -122,10 +130,12 @@ object GalaxyProtocol {
                 buildPacket(MSG_SET_AMBIENT, byteArrayOf(on), legacy)
             }
             else -> {
+                val supportsAdaptive = model == BudsProtocol.BudsModel.GALAXY_BUDS_3_PRO || model == BudsProtocol.BudsModel.GALAXY_BUDS_4
                 val b: Byte = when (mode) {
                     BudsProtocol.AncMode.OFF -> 0x00
                     BudsProtocol.AncMode.NOISE_REDUCTION -> 0x01
                     BudsProtocol.AncMode.TRANSPARENCY -> 0x02
+                    BudsProtocol.AncMode.ADAPTIVE -> if (supportsAdaptive) 0x03 else 0x01
                 }
                 buildPacket(MSG_NOISE_CONTROLS, byteArrayOf(b), false)
             }
@@ -133,16 +143,49 @@ object GalaxyProtocol {
     }
 
     fun buildAncLevelWrite(level: HuaweiProtocol.AncLevel, model: BudsProtocol.BudsModel): ByteArray {
-        // Buds3 Pro / Buds4 support Adaptive ANC (0x03) on MSG_NOISE_CONTROLS
-        val code: Byte = if (level == HuaweiProtocol.AncLevel.DYNAMIC &&
-            (model == BudsProtocol.BudsModel.GALAXY_BUDS_3_PRO || model == BudsProtocol.BudsModel.GALAXY_BUDS_4)
-        ) {
-            0x03
-        } else {
-            0x01
+        val isBuds3Plus = model == BudsProtocol.BudsModel.GALAXY_BUDS_3_PRO || model == BudsProtocol.BudsModel.GALAXY_BUDS_4
+        if (level == HuaweiProtocol.AncLevel.DYNAMIC && isBuds3Plus) {
+            return buildPacket(MSG_NOISE_CONTROLS, byteArrayOf(0x03), false)
         }
-        return buildPacket(MSG_NOISE_CONTROLS, byteArrayOf(code), false)
+        // Buds Pro / Buds2 Pro / Buds3 Pro ANC strength via MSG_NOISE_REDUCTION_LEVEL (0x83): 0=Low, 1=High
+        val nrLvl: Byte = if (level == HuaweiProtocol.AncLevel.COMFORT) 0x00 else 0x01
+        return buildPacket(MSG_NOISE_REDUCTION_LEVEL, byteArrayOf(nrLvl), false)
     }
+
+    fun buildDetectConversationsWrite(enabled: Boolean): ByteArray =
+        buildPacket(MSG_DETECT_CONVERSATIONS, byteArrayOf(if (enabled) 0x01 else 0x00), false)
+
+    fun buildSpatialAudioWrite(enabled: Boolean): ByteArray =
+        buildPacket(MSG_SET_SPATIAL_AUDIO, byteArrayOf(if (enabled) 0x01 else 0x00), false)
+
+    fun buildAmbientVolumeWrite(volume: Int): ByteArray =
+        buildPacket(MSG_AMBIENT_VOLUME, byteArrayOf(volume.coerceIn(0, 3).toByte()), false)
+
+    fun buildTouchLockWrite(locked: Boolean, model: BudsProtocol.BudsModel): ByteArray {
+        val legacy = model == BudsProtocol.BudsModel.GALAXY_BUDS
+        val advanced = model in setOf(
+            BudsProtocol.BudsModel.GALAXY_BUDS_2, BudsProtocol.BudsModel.GALAXY_BUDS_2_PRO,
+            BudsProtocol.BudsModel.GALAXY_BUDS_FE, BudsProtocol.BudsModel.GALAXY_BUDS_3,
+            BudsProtocol.BudsModel.GALAXY_BUDS_3_PRO, BudsProtocol.BudsModel.GALAXY_BUDS_CORE,
+            BudsProtocol.BudsModel.GALAXY_BUDS_4
+        )
+        return if (advanced) {
+            // Byte 0: bit 7 = unlocked (0x80) | bits 0..5 gesture enables; locked -> 0x00
+            val flags: Byte = if (locked) 0x00 else 0xBF.toByte()
+            buildPacket(MSG_LOCK_TOUCHPAD, byteArrayOf(flags, 0x00), false)
+        } else {
+            buildPacket(MSG_LOCK_TOUCHPAD, byteArrayOf(if (locked) 0x01 else 0x00), legacy)
+        }
+    }
+
+    fun buildAncOneEarbudWrite(enabled: Boolean): ByteArray =
+        buildPacket(MSG_SET_ANC_ONE_EARBUD, byteArrayOf(if (enabled) 0x01 else 0x00), false)
+
+    fun buildAutoPauseWrite(enabled: Boolean): ByteArray =
+        buildPacket(MSG_PAUSE_ONE_BUD_REMOVED, byteArrayOf(if (enabled) 0x01 else 0x00), false)
+
+    fun buildSidetoneWrite(enabled: Boolean): ByteArray =
+        buildPacket(MSG_SET_SIDETONE, byteArrayOf(if (enabled) 0x01 else 0x00), false)
 
     fun buildEqWrite(preset: BudsProtocol.EqPreset, legacy: Boolean): ByteArray {
         val code: Int = when (preset) {
@@ -174,8 +217,9 @@ object GalaxyProtocol {
 
     fun mapNoiseControlByte(b: Int): BudsProtocol.AncMode? = when (b) {
         0 -> BudsProtocol.AncMode.OFF
-        1, 3 -> BudsProtocol.AncMode.NOISE_REDUCTION // 3 = Adaptive ANC on Buds3 Pro / 4 Pro
+        1 -> BudsProtocol.AncMode.NOISE_REDUCTION
         2 -> BudsProtocol.AncMode.TRANSPARENCY
+        3 -> BudsProtocol.AncMode.ADAPTIVE // Adaptive ANC on Buds3 Pro / 4 Pro
         else -> null
     }
 

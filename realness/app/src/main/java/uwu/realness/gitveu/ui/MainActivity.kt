@@ -76,6 +76,7 @@ import uwu.realness.gitveu.protocol.BudsProtocol.TouchGesture
 import uwu.realness.gitveu.protocol.BudsProtocol.TouchSide
 import uwu.realness.gitveu.protocol.BudsProtocol.getAvailableActions
 import uwu.realness.gitveu.viewmodel.BudsViewModel
+import uwu.realness.gitveu.viewmodel.MonoAudioResult
 import uwu.realness.gitveu.viewmodel.RenameScope
 import uwu.realness.gitveu.viewmodel.SystemDeviceStatus
 import uwu.realness.gitveu.widget.WidgetStateStore
@@ -227,6 +228,7 @@ class MainActivity : ComponentActivity() {
                             pendingEnableMonoAfterGrant = enableMonoAfterGrant
                             openWriteSettingsPermission()
                         },
+                        onOpenAccessibilitySettings = { openAccessibilitySettings() },
                         onOpenUrl = { url -> openExternalUrl(url) },
                         onRequestCdmRename = { dev, name -> requestCompanionAssociationAndRename(dev, name) }
                     )
@@ -312,6 +314,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openAccessibilitySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: Throwable) {
+            openAppSettings()
+        }
+    }
+
     private fun openExternalUrl(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -338,6 +348,7 @@ fun MainScreen(
     onOpenOverlaySettings: (enableAfterGrant: Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenWriteSettings: (enableMonoAfterGrant: Boolean) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onRequestCdmRename: (BluetoothDevice, String) -> Unit
 ) {
@@ -388,6 +399,7 @@ fun MainScreen(
     var creatingNewCustomProfile by remember { mutableStateOf(false) }
     var showFindBudsSheet by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showMonoBlockedDialog by remember { mutableStateOf(false) }
     var activeUpdateDialog by remember { mutableStateOf<AppReleaseInfo?>(null) }
 
     // Silent background update check on startup (throttled to 30 min like keqdroid)
@@ -531,7 +543,7 @@ fun MainScreen(
                     )
                 }
 
-                // Expressive Hero Device Card with Quick Actions (Find earbuds + Mono Audio + Rename) & Active A2DP Codec
+                // Expressive Hero Device Card with Quick Actions (Find earbuds + Rename) & Active A2DP Codec
                 StatusDeviceCard(
                     deviceStatus = deviceStatus,
                     connectionState = connectionState,
@@ -542,21 +554,10 @@ fun MainScreen(
                     unsupportedDeviceName = unsupportedDeviceName,
                     activeCodec = activeCodec,
                     fastPairActive = budsState.fastPairActive,
-                    monoAudioEnabled = monoAudioEnabled,
                     findIsPlaying = findIsPlaying || budsState.hardwareFindActive,
                     canRename = hasKnownDevice,
                     onRetryConnect = { viewModel.manualReconnect() },
                     onOpenFindBuds = { showFindBudsSheet = true },
-                    onToggleMonoAudio = {
-                        if (!viewModel.toggleMonoAudio()) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.mono_audio_perm_toast),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            onOpenWriteSettings(true)
-                        }
-                    },
                     onOpenRename = { showRenameDialog = true }
                 )
 
@@ -656,13 +657,21 @@ fun MainScreen(
                     AncModeSelector(
                         currentMode = budsState.ancMode,
                         currentLevel = budsState.ancLevel,
+                        supportsAdaptiveAnc = detectedModel.supportsAdaptiveAnc,
                         supportsAncLevel = detectedModel.supportsAncLevel,
                         supportsAncDynamic = detectedModel.supportsAncDynamic,
+                        supportsAmbientVolume = detectedModel.supportsAmbientVolume,
+                        ambientVolume = budsState.ambientVolume ?: if (detectedModel.isSony) 16 else 2,
+                        ambientVolumeMax = if (detectedModel.isSony) 20 else 3,
+                        supportsFocusOnVoice = detectedModel.supportsFocusOnVoice,
+                        focusOnVoice = budsState.focusOnVoice == true,
                         galaxyAdaptiveOnly = detectedModel.isGalaxy,
-                        useLowMidHighLabels = detectedModel.isNothing || detectedModel.isXiaomi || detectedModel.isRealme || detectedModel.isBose || detectedModel.isSoundcore || detectedModel.isGalaxy,
+                        useLowMidHighLabels = detectedModel.isNothing || detectedModel.isXiaomi || detectedModel.isRealme || detectedModel.isBose || detectedModel.isSoundcore || detectedModel.isGalaxy || detectedModel.isSennheiser || detectedModel.isJbl || detectedModel.isOneMore,
                         enabled = isConnected,
                         onModeSelected = { viewModel.setAncMode(it) },
-                        onLevelSelected = { viewModel.setAncLevel(it) }
+                        onLevelSelected = { viewModel.setAncLevel(it) },
+                        onAmbientVolumeChanged = { viewModel.setAmbientVolume(it) },
+                        onFocusOnVoiceToggle = { viewModel.setFocusOnVoice(it) }
                     )
                 }
 
@@ -740,9 +749,10 @@ fun MainScreen(
                     )
                 }
 
-                // High-Definition Audio (LDAC / LHDC 5.0 / Huawei Sound Quality Priority)
+                // High-Definition Audio (LDAC / LHDC 5.0 / Huawei / Sony DSEE)
                 if (detectedModel.supportsHighQualityAudio) {
                     val codecDescRes = when {
+                        detectedModel.isSony -> R.string.high_quality_audio_desc_sony
                         detectedModel.isHuawei -> R.string.high_quality_audio_desc_huawei
                         detectedModel.usesLhdc -> R.string.high_quality_audio_desc_lhdc
                         else -> R.string.high_quality_audio_desc
@@ -753,11 +763,12 @@ fun MainScreen(
                         icon = Icons.Rounded.HighQuality,
                         checked = budsState.highQualityAudio,
                         enabled = isConnected,
+                        allowToggleWhenUnknown = detectedModel.isSony || detectedModel.isSoundPeats || detectedModel.isQcy || detectedModel.isOneMore || detectedModel.isTozo,
                         onToggle = { viewModel.setHighQualityAudio(it) }
                     )
                 }
 
-                // Dynamic Audio (realme) / Enhanced Bass with 1..5 level selector (Nothing & CMF)
+                // Dynamic Audio (realme) / Volume EQ (Pixel Buds) / Bass Boost (Sennheiser) / Enhanced Bass 1..5 (Nothing & CMF)
                 if (detectedModel.supportsDynamicAudio) {
                     if (detectedModel.supportsBassLevel) {
                         BassBoostLevelCard(
@@ -768,27 +779,75 @@ fun MainScreen(
                             onLevelSelected = { viewModel.setBassLevel(it) }
                         )
                     } else {
+                        val dynDescRes = when {
+                            detectedModel.isPixelBuds -> R.string.dynamic_audio_desc_pixel
+                            detectedModel.isSennheiser -> R.string.dynamic_audio_desc_sennheiser
+                            else -> R.string.dynamic_audio_desc
+                        }
                         SwitchFeatureCard(
                             title = stringResource(R.string.dynamic_audio_title),
-                            description = stringResource(R.string.dynamic_audio_desc),
+                            description = stringResource(dynDescRes),
                             icon = Icons.Rounded.Equalizer,
                             checked = budsState.dynamicAudio,
                             enabled = isConnected,
+                            allowToggleWhenUnknown = detectedModel.isPixelBuds || detectedModel.isSennheiser || detectedModel.isXiaomi,
                             onToggle = { viewModel.setDynamicAudio(it) }
                         )
                     }
                 }
 
-                // Other Section: Game Mode / Low Latency, Dual Connection, Auto Play/Pause, Auto Answer
+                // Hardware L/R Audio Balance Slider (Google Pixel Buds Pro / Pro 2)
+                if (detectedModel.supportsAudioBalance) {
+                    AudioBalanceCard(
+                        balance = budsState.audioBalance ?: 0,
+                        enabled = isConnected,
+                        onBalanceChanged = { viewModel.setAudioBalance(it) }
+                    )
+                }
+
+                // Other Section: Game Mode / Low Latency, Conversation Detection, Wind Noise, Dual Connection,
+                // Auto Play/Pause, Auto Answer, Touch Lock, Head Tracking, ANC One Bud, Sidetone, Battery Protection, Auto Power-Off
                 val hasOtherSection = !detectedModel.isSupported ||
                     detectedModel.supportsGameMode ||
                     budsState.activeReplicaGameMode ||
+                    detectedModel.supportsConversationDetection ||
+                    detectedModel.supportsWindNoiseReduction ||
                     detectedModel.supportsDualConnection ||
                     detectedModel.supportsAutoPlayPause ||
                     budsState.activeReplicaAutoPause ||
-                    detectedModel.supportsAutoAnswer
+                    detectedModel.supportsAutoAnswer ||
+                    detectedModel.supportsTouchLock ||
+                    detectedModel.supportsHeadTracking ||
+                    detectedModel.supportsAncWithOneEarbud ||
+                    detectedModel.supportsProtocolSidetone ||
+                    detectedModel.supportsBatteryProtection ||
+                    detectedModel.supportsProtocolAutoOff
                 if (hasOtherSection) {
                     SectionHeader(title = stringResource(R.string.section_other))
+
+                    if (detectedModel.supportsConversationDetection) {
+                        SwitchFeatureCard(
+                            title = stringResource(R.string.conv_detect_title),
+                            description = stringResource(R.string.conv_detect_desc),
+                            icon = Icons.Rounded.RecordVoiceOver,
+                            checked = budsState.conversationDetection,
+                            enabled = isConnected,
+                            allowToggleWhenUnknown = true,
+                            onToggle = { viewModel.setConversationDetection(it) }
+                        )
+                    }
+
+                    if (detectedModel.supportsWindNoiseReduction) {
+                        SwitchFeatureCard(
+                            title = stringResource(R.string.wind_noise_title),
+                            description = stringResource(R.string.wind_noise_desc),
+                            icon = Icons.Rounded.Air,
+                            checked = budsState.windNoiseReduction,
+                            enabled = isConnected,
+                            allowToggleWhenUnknown = true,
+                            onToggle = { viewModel.setWindNoiseReduction(it) }
+                        )
+                    }
 
                     if (!detectedModel.isSupported || detectedModel.supportsGameMode || budsState.activeReplicaGameMode) {
                         val useLowLatencyLabel = detectedModel.isXiaomi || detectedModel.isHuawei || detectedModel.isNothing
@@ -830,6 +889,7 @@ fun MainScreen(
                             icon = Icons.Rounded.Earbuds,
                             checked = budsState.autoPlayPause,
                             enabled = isConnected,
+                            allowToggleWhenUnknown = detectedModel.isGalaxy || detectedModel.isPixelBuds,
                             onToggle = { viewModel.setAutoPlayPause(it) }
                         )
                     }
@@ -844,6 +904,75 @@ fun MainScreen(
                             onToggle = { viewModel.setAutoAnswer(it) }
                         )
                     }
+
+                    if (detectedModel.supportsTouchLock) {
+                        SwitchFeatureCard(
+                            title = stringResource(R.string.touch_lock_title),
+                            description = stringResource(R.string.touch_lock_desc),
+                            icon = Icons.Rounded.TouchApp,
+                            checked = budsState.touchControlsLocked,
+                            enabled = isConnected,
+                            allowToggleWhenUnknown = true,
+                            onToggle = { viewModel.setTouchControlsLocked(it) }
+                        )
+                    }
+
+                    if (detectedModel.supportsHeadTracking) {
+                        SwitchFeatureCard(
+                            title = stringResource(R.string.head_tracking_title),
+                            description = stringResource(R.string.head_tracking_desc),
+                            icon = Icons.Rounded.SpatialTracking,
+                            checked = budsState.headTracking,
+                            enabled = isConnected,
+                            allowToggleWhenUnknown = true,
+                            onToggle = { viewModel.setHeadTracking(it) }
+                        )
+                    }
+
+                    if (detectedModel.supportsAncWithOneEarbud) {
+                        SwitchFeatureCard(
+                            title = stringResource(R.string.anc_one_earbud_title),
+                            description = stringResource(R.string.anc_one_earbud_desc),
+                            icon = Icons.Rounded.NoiseControlOff,
+                            checked = budsState.ancWithOneEarbud,
+                            enabled = isConnected,
+                            allowToggleWhenUnknown = true,
+                            onToggle = { viewModel.setAncWithOneEarbud(it) }
+                        )
+                    }
+
+                    if (detectedModel.supportsProtocolSidetone) {
+                        SwitchFeatureCard(
+                            title = stringResource(R.string.sidetone_calls_title),
+                            description = stringResource(R.string.sidetone_calls_desc),
+                            icon = Icons.Rounded.Mic,
+                            checked = budsState.protocolSidetone,
+                            enabled = isConnected,
+                            allowToggleWhenUnknown = true,
+                            onToggle = { viewModel.setProtocolSidetone(it) }
+                        )
+                    }
+
+                    if (detectedModel.supportsBatteryProtection) {
+                        SwitchFeatureCard(
+                            title = stringResource(R.string.battery_protection_title),
+                            description = stringResource(R.string.battery_protection_desc),
+                            icon = Icons.Rounded.BatterySaver,
+                            checked = budsState.batteryProtection,
+                            enabled = isConnected,
+                            allowToggleWhenUnknown = true,
+                            onToggle = { viewModel.setBatteryProtection(it) }
+                        )
+                    }
+
+                    if (detectedModel.supportsProtocolAutoOff) {
+                        ProtocolAutoOffCard(
+                            selectedMinutes = budsState.protocolAutoOffMinutes,
+                            options = if (detectedModel.isJbl) listOf(0, 30, 60, 120) else listOf(0, 15, 30, 60),
+                            enabled = isConnected,
+                            onSelected = { viewModel.setProtocolAutoOffMinutes(it) }
+                        )
+                    }
                 }
 
                 // Total Usage Time Statistics (L / R)
@@ -854,6 +983,33 @@ fun MainScreen(
                     )
                 }
                 }
+
+                // Universal Mono Audio Switch Card (hardware sum_to_mono on Pixel Buds Pro/Pro 2, or Android system Mono)
+                val useHwMono = isConnected && detectedModel.supportsHardwareMono
+                SwitchFeatureCard(
+                    title = stringResource(R.string.mono_audio_title),
+                    description = stringResource(if (useHwMono) R.string.mono_audio_desc_hw else R.string.mono_audio_desc),
+                    icon = Icons.Rounded.Hearing,
+                    checked = if (useHwMono) (budsState.hardwareMonoAudio == true) else monoAudioEnabled,
+                    enabled = true,
+                    allowToggleWhenUnknown = true,
+                    onToggle = { wantEnable ->
+                        when (viewModel.setMonoAudio(wantEnable)) {
+                            MonoAudioResult.SUCCESS -> {}
+                            MonoAudioResult.NEEDS_WRITE_SETTINGS -> {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.mono_audio_perm_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                onOpenWriteSettings(true)
+                            }
+                            MonoAudioResult.BLOCKED_BY_OS_SECURITY -> {
+                                showMonoBlockedDialog = true
+                            }
+                        }
+                    }
+                )
 
                 // Protocol Logs Console & Diagnostics Export
                 LogsConsole(
@@ -935,6 +1091,58 @@ fun MainScreen(
                         viewModel.setHardwareFindBuds(enabled)
                     },
                     onDismiss = { showFindBudsSheet = false }
+                )
+            }
+
+            // Android 10+ Mono Audio protected setting guidance dialog
+            if (showMonoBlockedDialog) {
+                val clipboard = LocalClipboardManager.current
+                val adbCmd = "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
+                AlertDialog(
+                    onDismissRequest = { showMonoBlockedDialog = false },
+                    title = { Text(stringResource(R.string.mono_audio_blocked_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = stringResource(R.string.mono_audio_blocked_msg),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = adbCmd,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showMonoBlockedDialog = false
+                                onOpenAccessibilitySettings()
+                            },
+                            shape = CircleShape
+                        ) {
+                            Text(stringResource(R.string.mono_audio_open_accessibility))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(adbCmd))
+                                Toast.makeText(context, context.getString(R.string.mono_audio_adb_copied), Toast.LENGTH_SHORT).show()
+                                showMonoBlockedDialog = false
+                            }
+                        ) {
+                            Text(stringResource(R.string.mono_audio_copy_adb))
+                        }
+                    }
                 )
             }
 
@@ -1890,12 +2098,10 @@ fun StatusDeviceCard(
     unsupportedDeviceName: String?,
     activeCodec: ActiveCodecInfo?,
     fastPairActive: Boolean,
-    monoAudioEnabled: Boolean,
     findIsPlaying: Boolean,
     canRename: Boolean,
     onRetryConnect: () -> Unit,
     onOpenFindBuds: () -> Unit,
-    onToggleMonoAudio: () -> Unit,
     onOpenRename: () -> Unit
 ) {
     Surface(
@@ -2089,7 +2295,7 @@ fun StatusDeviceCard(
                 )
             }
 
-            // Expressive Quick Actions Row: Find My Earbuds + 1-click Mono Audio + Rename
+            // Expressive Quick Actions Row: Find My Earbuds + Rename (spacious 2-pill layout, zero truncation)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2108,48 +2314,17 @@ fun StatusDeviceCard(
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = if (findIsPlaying) Icons.Rounded.StopCircle else Icons.Rounded.GraphicEq,
                         contentDescription = null,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(if (findIsPlaying) R.string.find_buds_playing_badge else R.string.find_buds_title),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-
-                FilledTonalButton(
-                    onClick = onToggleMonoAudio,
-                    shape = CircleShape,
-                    colors = if (monoAudioEnabled) {
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    } else {
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(0.95f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Hearing,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(if (monoAudioEnabled) R.string.mono_audio_on else R.string.mono_audio_off),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge
@@ -2164,15 +2339,15 @@ fun StatusDeviceCard(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             contentColor = MaterialTheme.colorScheme.onSurface
                         ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(0.85f)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.rename_action),
                             maxLines = 1,
@@ -2765,13 +2940,21 @@ fun BassBoostLevelCard(
 fun AncModeSelector(
     currentMode: AncMode?,
     currentLevel: HuaweiProtocol.AncLevel?,
+    supportsAdaptiveAnc: Boolean = false,
     supportsAncLevel: Boolean,
     supportsAncDynamic: Boolean,
+    supportsAmbientVolume: Boolean = false,
+    ambientVolume: Int = 16,
+    ambientVolumeMax: Int = 20,
+    supportsFocusOnVoice: Boolean = false,
+    focusOnVoice: Boolean = false,
     galaxyAdaptiveOnly: Boolean = false,
     useLowMidHighLabels: Boolean,
     enabled: Boolean,
     onModeSelected: (AncMode) -> Unit,
-    onLevelSelected: (HuaweiProtocol.AncLevel) -> Unit
+    onLevelSelected: (HuaweiProtocol.AncLevel) -> Unit,
+    onAmbientVolumeChanged: (Int) -> Unit = {},
+    onFocusOnVoiceToggle: (Boolean) -> Unit = {}
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -2784,7 +2967,11 @@ fun AncModeSelector(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val modes = AncMode.entries
+            val modes = if (supportsAdaptiveAnc) {
+                listOf(AncMode.NOISE_REDUCTION, AncMode.ADAPTIVE, AncMode.OFF, AncMode.TRANSPARENCY)
+            } else {
+                listOf(AncMode.NOISE_REDUCTION, AncMode.OFF, AncMode.TRANSPARENCY)
+            }
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 modes.forEachIndexed { index, mode ->
                     val selected = mode == currentMode
@@ -2799,8 +2986,8 @@ fun AncModeSelector(
                             text = stringResource(mode.titleRes),
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = LocalContentColor.current,
-                            maxFontSize = 13.sp,
-                            minFontSize = 9.sp
+                            maxFontSize = if (modes.size > 3) 12.sp else 13.sp,
+                            minFontSize = 8.sp
                         )
                     }
                 }
@@ -2808,13 +2995,13 @@ fun AncModeSelector(
 
             if (supportsAncLevel && currentMode == AncMode.NOISE_REDUCTION) {
                 val levels = if (galaxyAdaptiveOnly) {
-                    listOf(HuaweiProtocol.AncLevel.ULTRA, HuaweiProtocol.AncLevel.DYNAMIC)
+                    listOf(HuaweiProtocol.AncLevel.COMFORT, HuaweiProtocol.AncLevel.ULTRA)
                 } else {
                     buildList {
                         add(HuaweiProtocol.AncLevel.COMFORT)
                         add(HuaweiProtocol.AncLevel.GENERAL)
                         add(HuaweiProtocol.AncLevel.ULTRA)
-                        if (supportsAncDynamic) add(HuaweiProtocol.AncLevel.DYNAMIC)
+                        if (supportsAncDynamic && !supportsAdaptiveAnc) add(HuaweiProtocol.AncLevel.DYNAMIC)
                     }
                 }
                 Row(
@@ -2863,6 +3050,176 @@ fun AncModeSelector(
                                 minFontSize = 8.sp
                             )
                         }
+                    }
+                }
+            }
+
+            if (currentMode == AncMode.TRANSPARENCY && supportsAmbientVolume) {
+                var ambVal by remember(ambientVolume) { mutableStateOf(ambientVolume.toFloat()) }
+                val minVal = if (ambientVolumeMax > 5) 1f else 0f
+                Column(modifier = Modifier.padding(horizontal = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.anc_ambient_volume),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${ambVal.roundToInt()} / $ambientVolumeMax",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = ambVal.coerceIn(minVal, ambientVolumeMax.toFloat()),
+                        onValueChange = { ambVal = it },
+                        onValueChangeFinished = { onAmbientVolumeChanged(ambVal.roundToInt()) },
+                        valueRange = minVal..ambientVolumeMax.toFloat(),
+                        steps = (ambientVolumeMax - minVal.toInt() - 1).coerceAtLeast(0),
+                        enabled = enabled
+                    )
+                }
+            }
+
+            if (currentMode == AncMode.TRANSPARENCY && supportsFocusOnVoice) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.anc_focus_voice),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Switch(
+                        checked = focusOnVoice,
+                        enabled = enabled,
+                        onCheckedChange = { onFocusOnVoiceToggle(it) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AudioBalanceCard(
+    balance: Int,
+    enabled: Boolean,
+    onBalanceChanged: (Int) -> Unit
+) {
+    var sliderVal by remember(balance) { mutableStateOf(balance.toFloat()) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.audio_balance_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val rounded = sliderVal.roundToInt()
+                val label = when {
+                    rounded == 0 -> stringResource(R.string.audio_balance_center)
+                    rounded < 0 -> stringResource(R.string.audio_balance_left, -rounded)
+                    else -> stringResource(R.string.audio_balance_right, rounded)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (rounded != 0 && enabled) {
+                        TextButton(
+                            onClick = {
+                                sliderVal = 0f
+                                onBalanceChanged(0)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text(stringResource(R.string.reset), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            Slider(
+                value = sliderVal.coerceIn(-100f, 100f),
+                onValueChange = { sliderVal = it },
+                onValueChangeFinished = { onBalanceChanged(sliderVal.roundToInt()) },
+                valueRange = -100f..100f,
+                enabled = enabled
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProtocolAutoOffCard(
+    selectedMinutes: Int?,
+    options: List<Int>,
+    enabled: Boolean,
+    onSelected: (Int) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column {
+                Text(
+                    text = stringResource(R.string.auto_power_off_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.auto_power_off_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                options.forEachIndexed { idx, mins ->
+                    val isSel = selectedMinutes == mins
+                    SegmentedButton(
+                        selected = isSel,
+                        enabled = enabled,
+                        onClick = { onSelected(mins) },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
+                        icon = {}
+                    ) {
+                        Text(
+                            text = if (mins == 0) stringResource(R.string.logitech_inactive_never)
+                            else stringResource(R.string.logitech_inactive_min, mins),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1
+                        )
                     }
                 }
             }

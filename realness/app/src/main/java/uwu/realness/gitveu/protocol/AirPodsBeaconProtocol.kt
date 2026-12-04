@@ -284,7 +284,8 @@ object AirohaRaceProtocol {
 
     fun buildAncSet(mode: AncMode): ByteArray = when (mode) {
         AncMode.OFF -> buildPacket(CMD_ANC_PASSTHROUGH, byteArrayOf(0x01))
-        AncMode.NOISE_REDUCTION -> buildPacket(CMD_ANC_PASSTHROUGH, byteArrayOf(0x00, 0x01, 0x00))
+        AncMode.NOISE_REDUCTION,
+        AncMode.ADAPTIVE -> buildPacket(CMD_ANC_PASSTHROUGH, byteArrayOf(0x00, 0x01, 0x00))
         AncMode.TRANSPARENCY -> buildPacket(CMD_ANC_PASSTHROUGH, byteArrayOf(0x00, 0x04, 0x01))
     }
 
@@ -416,6 +417,7 @@ object HuilianProtocol {
             AncMode.OFF -> 0x00
             AncMode.NOISE_REDUCTION -> 0x01
             AncMode.TRANSPARENCY -> 0x02
+            AncMode.ADAPTIVE -> 0x05
         }
         return buildRequest(CMD_ANC_SET, byteArrayOf(idx))
     }
@@ -489,8 +491,9 @@ object HuilianProtocol {
         if (payload.isEmpty()) return null
         return when (payload[0].toInt() and 0xFF) {
             0x00 -> AncMode.OFF
-            0x01, 0x05 -> AncMode.NOISE_REDUCTION
+            0x01 -> AncMode.NOISE_REDUCTION
             0x02 -> AncMode.TRANSPARENCY
+            0x05 -> AncMode.ADAPTIVE
             else -> null
         }
     }
@@ -728,7 +731,8 @@ object JieliRcspProtocol {
         val payload = ByteArray(9)
         when (mode) {
             AncMode.OFF -> payload[0] = 0x00
-            AncMode.NOISE_REDUCTION -> payload[0] = 0x01
+            AncMode.NOISE_REDUCTION,
+            AncMode.ADAPTIVE -> payload[0] = 0x01
             AncMode.TRANSPARENCY -> {
                 payload[0] = 0x02
                 if (reportedTransparency != null && reportedTransparency.size == 9) {

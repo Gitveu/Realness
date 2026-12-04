@@ -21,7 +21,8 @@ object MarshallProtocol {
     fun buildAncSet(mode: AncMode): ByteArray {
         val code: Byte = when (mode) {
             AncMode.OFF -> 0x00
-            AncMode.NOISE_REDUCTION -> 0x01
+            AncMode.NOISE_REDUCTION,
+            AncMode.ADAPTIVE -> 0x01
             AncMode.TRANSPARENCY -> 0x02
         }
         return byteArrayOf(code)
@@ -121,6 +122,17 @@ object OneMoreProtocol {
             AncMode.OFF -> 0x00
             AncMode.NOISE_REDUCTION -> 0x01
             AncMode.TRANSPARENCY -> 0x03
+            AncMode.ADAPTIVE -> 0x07 // 1MORE Adaptive ANC (EVO / Aero / SonoFlow)
+        }
+        return buildPacket(CMD_ANC_SET, seq, byteArrayOf(code))
+    }
+
+    fun buildAncLevelSet(seq: Int, level: HuaweiProtocol.AncLevel): ByteArray {
+        val code: Byte = when (level) {
+            HuaweiProtocol.AncLevel.COMFORT -> 0x02 // Mild
+            HuaweiProtocol.AncLevel.GENERAL -> 0x04 // WNR / Wind Noise Reduction
+            HuaweiProtocol.AncLevel.ULTRA -> 0x01   // Strong
+            HuaweiProtocol.AncLevel.DYNAMIC -> 0x07 // Adaptive
         }
         return buildPacket(CMD_ANC_SET, seq, byteArrayOf(code))
     }
@@ -236,12 +248,15 @@ object OneMoreProtocol {
         }
     }
 
-    fun parseAncMode(payload: ByteArray): AncMode? {
+    fun parseAncMode(payload: ByteArray): Pair<AncMode, HuaweiProtocol.AncLevel?>? {
         if (payload.isEmpty()) return null
         return when (payload[0].toInt() and 0xFF) {
-            0x00 -> AncMode.OFF
-            0x01, 0x02, 0x04, 0x07 -> AncMode.NOISE_REDUCTION
-            0x03, 0x05, 0x06 -> AncMode.TRANSPARENCY
+            0x00 -> AncMode.OFF to null
+            0x01 -> AncMode.NOISE_REDUCTION to HuaweiProtocol.AncLevel.ULTRA
+            0x02 -> AncMode.NOISE_REDUCTION to HuaweiProtocol.AncLevel.COMFORT
+            0x04 -> AncMode.NOISE_REDUCTION to HuaweiProtocol.AncLevel.GENERAL
+            0x07 -> AncMode.ADAPTIVE to HuaweiProtocol.AncLevel.DYNAMIC
+            0x03, 0x05, 0x06 -> AncMode.TRANSPARENCY to null
             else -> null
         }
     }
@@ -355,7 +370,8 @@ object EarFunProtocol {
         if (isQcc) {
             val v: Byte = when (mode) {
                 AncMode.OFF -> 0x00
-                AncMode.NOISE_REDUCTION -> 0x01
+                AncMode.NOISE_REDUCTION,
+                AncMode.ADAPTIVE -> 0x01
                 AncMode.TRANSPARENCY -> 0x02
             }
             return buildQcc(QCC_ANC_SET, byteArrayOf(v))
@@ -363,7 +379,8 @@ object EarFunProtocol {
         val v: Byte = when (mode) {
             AncMode.OFF -> 0x01
             AncMode.TRANSPARENCY -> 0x02
-            AncMode.NOISE_REDUCTION -> when {
+            AncMode.NOISE_REDUCTION,
+            AncMode.ADAPTIVE -> when {
                 isAirPro4i -> 0x03
                 isHeadphoneEf -> 0x05
                 else -> 0x04
@@ -524,7 +541,8 @@ object TozoProtocol {
     fun buildAncSet(mode: AncMode): ByteArray {
         val v: Byte = when (mode) {
             AncMode.OFF -> 0x00
-            AncMode.NOISE_REDUCTION -> 0x01
+            AncMode.NOISE_REDUCTION,
+            AncMode.ADAPTIVE -> 0x01
             AncMode.TRANSPARENCY -> 0x02
         }
         return buildSet(PARAM_ANC_MODE, byteArrayOf(v))

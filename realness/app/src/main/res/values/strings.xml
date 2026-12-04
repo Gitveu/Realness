@@ -74,8 +74,11 @@
     <!-- Noise Cancellation (ANC) -->
     <string name="section_anc">Noise cancellation</string>
     <string name="anc_noise_reduction">Noise cancellation</string>
+    <string name="anc_adaptive">Adaptive</string>
     <string name="anc_off">Off</string>
     <string name="anc_transparency">Transparency</string>
+    <string name="anc_ambient_volume">Ambient sound level</string>
+    <string name="anc_focus_voice">Focus on voice</string>
     <string name="anc_level_comfort">Comfort</string>
     <string name="anc_level_general">General</string>
     <string name="anc_level_ultra">Ultra</string>
@@ -195,8 +198,11 @@
     <string name="high_quality_audio_desc">LDAC codec for superior audio quality.</string>
     <string name="high_quality_audio_desc_lhdc">Play high-resolution LHDC 5.0 audio.</string>
     <string name="high_quality_audio_desc_huawei">Prioritize sound quality over connection stability.</string>
+    <string name="high_quality_audio_desc_sony">DSEE audio upscaling for compressed music.</string>
     <string name="dynamic_audio_title">Dynamic audio</string>
     <string name="dynamic_audio_desc">Dynamically enhances bass and sound depth.</string>
+    <string name="dynamic_audio_desc_pixel">Volume EQ adjusts bass and treble automatically at low volumes.</string>
+    <string name="dynamic_audio_desc_sennheiser">Boosts low-frequency punch directly on the headset.</string>
     <string name="ultra_bass_title">Ultra Bass</string>
     <string name="ultra_bass_desc">Enhances low-frequency bass response on Nothing / CMF earbuds.</string>
     <string name="ultra_bass_status_on">On · Level %1$d</string>
@@ -348,9 +354,37 @@
 
     <!-- Fast Pair, Mono Audio, AutoEQ Catalog & Diagnostics -->
     <string name="badge_fast_pair">Fast Pair</string>
+    <string name="mono_audio_title">Mono audio</string>
+    <string name="mono_audio_desc">Combine left and right audio channels into one mono mix.</string>
+    <string name="mono_audio_desc_hw">Hardware earbud mono mix (no Android permissions required).</string>
     <string name="mono_audio_on">Mono ON</string>
     <string name="mono_audio_off">Mono</string>
-    <string name="mono_audio_perm_toast">Grant Modify system settings permission to toggle Mono Audio in 1 tap.</string>
+    <string name="mono_audio_perm_toast">Grant Modify system settings permission to toggle Mono Audio.</string>
+    <string name="mono_audio_blocked_title">Android restricts Mono Audio</string>
+    <string name="mono_audio_blocked_msg">Android 10+ protects the system master_mono setting even when Modify system settings is granted. You can toggle it directly in Accessibility → Audio adjustment, or unlock 1-tap switching in realness via ADB:</string>
+    <string name="mono_audio_open_accessibility">Open Accessibility</string>
+    <string name="mono_audio_copy_adb">Copy ADB command</string>
+    <string name="mono_audio_adb_copied">ADB command copied</string>
+    <string name="conv_detect_title">Conversation detection</string>
+    <string name="conv_detect_desc">Pause audio and switch to transparency automatically when you speak.</string>
+    <string name="wind_noise_title">Wind noise reduction</string>
+    <string name="wind_noise_desc">Filter wind rumble from noise cancellation microphones.</string>
+    <string name="touch_lock_title">Lock touch controls</string>
+    <string name="touch_lock_desc">Disable earbud touch gestures to prevent accidental taps.</string>
+    <string name="audio_balance_title">L/R audio balance</string>
+    <string name="audio_balance_center">Center</string>
+    <string name="audio_balance_left">L %d%%</string>
+    <string name="audio_balance_right">R %d%%</string>
+    <string name="head_tracking_title">Head tracking</string>
+    <string name="head_tracking_desc">Anchor spatial audio to your head orientation.</string>
+    <string name="battery_protection_title">Battery protection</string>
+    <string name="battery_protection_desc">Limit charging voltage to prolong battery lifespan.</string>
+    <string name="anc_one_earbud_title">ANC with one earbud</string>
+    <string name="anc_one_earbud_desc">Allow Active Noise Cancellation when wearing a single earbud.</string>
+    <string name="sidetone_calls_title">Sidetone (Self voice)</string>
+    <string name="sidetone_calls_desc">Hear your own voice naturally during calls.</string>
+    <string name="auto_power_off_title">Auto power-off</string>
+    <string name="auto_power_off_desc">Turn off headphones automatically when idle.</string>
     <string name="diagnostics_export_btn">Export diagnostics</string>
     <string name="diagnostics_share_title">Share realness diagnostics profile</string>
     <string name="diagnostics_export_error">Failed to generate diagnostics report</string>

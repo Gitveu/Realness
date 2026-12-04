@@ -26,6 +26,7 @@ import uwu.realness.gitveu.protocol.HuaweiProtocol
 import uwu.realness.gitveu.protocol.JabraProtocol
 import uwu.realness.gitveu.protocol.JblProtocol
 import uwu.realness.gitveu.protocol.JieliRcspProtocol
+import uwu.realness.gitveu.protocol.LogitechCenturionProtocol
 import uwu.realness.gitveu.protocol.MarshallProtocol
 import uwu.realness.gitveu.protocol.MoondropProtocol
 import uwu.realness.gitveu.protocol.NothingProtocol
@@ -124,6 +125,10 @@ class BudsConnectionManager(private val context: Context) {
     private var soundcoreLastSound: ByteArray? = null
     private var xiaomiAuthenticated = false
     private var pixelActiveChannel = 18
+    private var centurionSwId = 1
+    private val centurionFeatureMap = java.util.concurrent.ConcurrentHashMap<Int, Int>() // featureId -> featureIndex
+    private val centurionIndexToId = java.util.concurrent.ConcurrentHashMap<Int, Int>()  // featureIndex -> featureId
+    private val centurionPendingDiscovery = java.util.concurrent.ConcurrentHashMap<Int, Int>() // swId -> featureId
     private var pixelProbeIndex = 0
     private var jblAcc = ByteArray(0)
     private var jblGattRetryAttempt = 0
@@ -1458,6 +1463,7 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.BOSE_BMAP_SPP,
             BudsProtocol.ProtocolFamily.SOUNDCORE_SPP,
             BudsProtocol.ProtocolFamily.JABRA_SPP,
+            BudsProtocol.ProtocolFamily.LOGITECH_CENTURION,
             BudsProtocol.ProtocolFamily.EDIFIER_SPP,
             BudsProtocol.ProtocolFamily.SOUNDPEATS_SPP,
             BudsProtocol.ProtocolFamily.ONEMORE_SPP,
@@ -1605,6 +1611,11 @@ class BudsConnectionManager(private val context: Context) {
                             val (packets, remaining) = JabraProtocol.parsePacketsFromStreamBuffer(accumulated)
                             accumulated = remaining
                             for (pkg in packets) handleIncomingJabraPacket(pkg)
+                        }
+                        BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                            val (packets, remaining) = LogitechCenturionProtocol.parsePacketsFromStreamBuffer(accumulated)
+                            accumulated = remaining
+                            for (pkg in packets) handleIncomingCenturionPacket(pkg)
                         }
                         BudsProtocol.ProtocolFamily.PIXEL_BUDS_SPP -> {
                             val (packets, remaining) = PixelBudsProtocol.parsePacketsFromStreamBuffer(accumulated)
@@ -1826,8 +1837,9 @@ class BudsConnectionManager(private val context: Context) {
             }
             BudsProtocol.ProtocolFamily.SONY_MDR_SPP -> {
                 log("TX Sony ANC [${mode.name}]")
-                sendRawBytes(SonyProtocol.buildAncSet(sonySeq, mode))
-                _budsState.value = _budsState.value.copy(ancMode = mode)
+                val cur = _budsState.value
+                sendRawBytes(SonyProtocol.buildAncSet(sonySeq, mode, cur.ambientVolume ?: 16, cur.focusOnVoice == true))
+                _budsState.value = cur.copy(ancMode = mode)
             }
             BudsProtocol.ProtocolFamily.BOSE_BMAP_SPP -> {
                 log("TX Bose ANC [${mode.name}]")
@@ -1840,13 +1852,19 @@ class BudsConnectionManager(private val context: Context) {
             }
             BudsProtocol.ProtocolFamily.SOUNDCORE_SPP -> {
                 log("TX Soundcore ANC [${mode.name}]")
-                sendRawBytes(SoundcoreProtocol.buildAncSet(mode, soundcoreLastSound))
+                sendRawBytes(SoundcoreProtocol.buildAncSet(mode, soundcoreLastSound, activeModel.supportsAdaptiveAnc))
                 _budsState.value = _budsState.value.copy(ancMode = mode)
             }
             BudsProtocol.ProtocolFamily.XIAOMI_SPP -> {
                 log("TX Xiaomi ANC [${mode.name}]")
                 sendRawBytes(XiaomiProtocol.buildAncSet(mode))
-                _budsState.value = _budsState.value.copy(ancMode = mode)
+                if (activeModel.supportsAdaptiveAnc) {
+                    sendRawBytes(XiaomiProtocol.buildAdaptiveAncSet(mode == AncMode.ADAPTIVE))
+                }
+                _budsState.value = _budsState.value.copy(
+                    ancMode = mode,
+                    ancLevel = if (mode == AncMode.ADAPTIVE) HuaweiProtocol.AncLevel.DYNAMIC else _budsState.value.ancLevel
+                )
             }
             BudsProtocol.ProtocolFamily.SENNHEISER_GAIA_SPP -> {
                 log("TX Sennheiser ANC [${mode.name}]")
@@ -1854,9 +1872,15 @@ class BudsConnectionManager(private val context: Context) {
                     AncMode.NOISE_REDUCTION -> {
                         sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_TRANSPARENT, byteArrayOf(0x00)))
                         sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_ANC_ENABLED, byteArrayOf(0x01)))
+                        sendRawBytes(SennheiserProtocol.buildAncModeSet(SennheiserProtocol.ANC_MODE_ADAPTIVE, 0x00))
+                    }
+                    AncMode.ADAPTIVE -> {
+                        sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_TRANSPARENT, byteArrayOf(0x00)))
+                        sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_ANC_ENABLED, byteArrayOf(0x01)))
+                        sendRawBytes(SennheiserProtocol.buildAncModeSet(SennheiserProtocol.ANC_MODE_ADAPTIVE, 0x01))
                     }
                     AncMode.TRANSPARENCY -> {
-                        sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_ANC_ENABLED, byteArrayOf(0x00)))
+                        sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_ANC_ENABLED, byteArrayOf(0x01)))
                         sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_TRANSPARENT, byteArrayOf(0x01)))
                     }
                     AncMode.OFF -> {
@@ -1878,9 +1902,10 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.PIXEL_BUDS_SPP -> {
                 log("TX PixelBuds ANC [${mode.name}]")
                 val v = when (mode) {
-                    AncMode.OFF -> 1L
-                    AncMode.NOISE_REDUCTION -> 2L
-                    AncMode.TRANSPARENCY -> 3L
+                    AncMode.OFF -> PixelBudsProtocol.ANC_OFF
+                    AncMode.NOISE_REDUCTION -> PixelBudsProtocol.ANC_ACTIVE
+                    AncMode.TRANSPARENCY -> PixelBudsProtocol.ANC_AWARE
+                    AncMode.ADAPTIVE -> PixelBudsProtocol.ANC_ADAPTIVE
                 }
                 sendRawBytes(PixelBudsProtocol.buildWriteSettingVarint(pixelActiveChannel, PixelBudsProtocol.SETTING_ANC, v))
                 _budsState.value = _budsState.value.copy(ancMode = mode)
@@ -2012,7 +2037,30 @@ class BudsConnectionManager(private val context: Context) {
             BudsProtocol.ProtocolFamily.GALAXY_BUDS_SPP -> {
                 log("TX Galaxy ANC Level [${level.name}]")
                 sendRawBytes(GalaxyProtocol.buildAncLevelWrite(level, activeModel))
+                val nextMode = if (level == HuaweiProtocol.AncLevel.DYNAMIC && activeModel.supportsAdaptiveAnc) AncMode.ADAPTIVE else AncMode.NOISE_REDUCTION
+                _budsState.value = _budsState.value.copy(ancMode = nextMode, ancLevel = level)
+            }
+            BudsProtocol.ProtocolFamily.SENNHEISER_GAIA_SPP -> {
+                log("TX Sennheiser ANC Level [${level.name}]")
+                if (level == HuaweiProtocol.AncLevel.DYNAMIC) {
+                    sendRawBytes(SennheiserProtocol.buildAncModeSet(SennheiserProtocol.ANC_MODE_ADAPTIVE, 0x01))
+                    _budsState.value = _budsState.value.copy(ancMode = AncMode.ADAPTIVE, ancLevel = level)
+                } else {
+                    sendRawBytes(SennheiserProtocol.buildAncModeSet(SennheiserProtocol.ANC_MODE_ADAPTIVE, 0x00))
+                    sendRawBytes(SennheiserProtocol.buildAncLevelSet(level))
+                    _budsState.value = _budsState.value.copy(ancMode = AncMode.NOISE_REDUCTION, ancLevel = level)
+                }
+            }
+            BudsProtocol.ProtocolFamily.JBL_GATT -> {
+                log("TX JBL ANC Level [${level.name}]")
+                sendRawBytes(JblProtocol.buildAncLevelSet(level))
                 _budsState.value = _budsState.value.copy(ancMode = AncMode.NOISE_REDUCTION, ancLevel = level)
+            }
+            BudsProtocol.ProtocolFamily.ONEMORE_SPP -> {
+                log("TX 1MORE ANC Level [${level.name}]")
+                sendRawBytes(OneMoreProtocol.buildAncLevelSet(nextOneMoreSeq(), level))
+                val nextMode = if (level == HuaweiProtocol.AncLevel.DYNAMIC) AncMode.ADAPTIVE else AncMode.NOISE_REDUCTION
+                _budsState.value = _budsState.value.copy(ancMode = nextMode, ancLevel = level)
             }
             else -> return
         }
@@ -2058,6 +2106,11 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_CHARGING))
             }
             BudsProtocol.ProtocolFamily.JABRA_SPP -> sendRawBytes(JabraProtocol.buildBatteryReq())
+            BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                centurionFeatureMap[LogitechCenturionProtocol.FEAT_BATTERY_SOC]?.let { idx ->
+                    sendRawBytes(LogitechCenturionProtocol.buildSppCommand(idx, 0x0, nextCenturionSwId()))
+                }
+            }
             BudsProtocol.ProtocolFamily.JBL_GATT -> sendRawBytes(JblProtocol.buildBatteryReq())
             BudsProtocol.ProtocolFamily.AIRPODS_BLE_BEACON -> {
                 val cur = _budsState.value
@@ -2402,6 +2455,18 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_SPATIAL, byteArrayOf(if (enabled) 0x01 else 0x00)))
                 _budsState.value = _budsState.value.copy(spatialAudio = enabled)
             }
+            BudsProtocol.ProtocolFamily.GALAXY_BUDS_SPP -> {
+                log("TX Galaxy 360 Spatial [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(GalaxyProtocol.buildSpatialAudioWrite(enabled))
+                _budsState.value = _budsState.value.copy(spatialAudio = enabled)
+            }
+            BudsProtocol.ProtocolFamily.BOSE_BMAP_SPP -> {
+                log("TX Bose Immersive Spatial [${if (enabled) "ON" else "OFF"}]")
+                val cur = _budsState.value
+                val cncVal = if (cur.ancMode == AncMode.TRANSPARENCY) 10 else 0
+                sendRawBytes(BoseProtocol.buildAudioSettingsSet(cncVal, if (enabled) 1 else 0, cur.windNoiseReduction == true, cur.ancMode != AncMode.OFF))
+                _budsState.value = cur.copy(spatialAudio = enabled)
+            }
             BudsProtocol.ProtocolFamily.SOUNDCORE_SPP -> {
                 log("TX Soundcore Surround [${if (enabled) "ON" else "OFF"}]")
                 sendRawBytes(SoundcoreProtocol.buildSurroundSet(enabled))
@@ -2460,6 +2525,10 @@ class BudsConnectionManager(private val context: Context) {
                 log("TX Huawei SoundQuality Req")
                 sendRawBytes(HuaweiProtocol.buildSoundQualityRead())
             }
+            BudsProtocol.ProtocolFamily.SONY_MDR_SPP -> {
+                log("TX Sony DSEE Upscaling Req")
+                sendRawBytes(SonyProtocol.buildUpscalingReq(sonySeq))
+            }
             BudsProtocol.ProtocolFamily.REALME_TL -> {
                 val frame = BudsProtocol.buildSwitchFeatureRequestFrame(BudsProtocol.FEATURE_ID_HIGH_QUALITY_AUDIO)
                 log("TX HighQualityAudio Req: ${frame.joinToString(" ") { "%02X".format(it) }}")
@@ -2479,6 +2548,11 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(HuaweiProtocol.buildSoundQualityWrite(enabled))
                 _budsState.value = _budsState.value.copy(highQualityAudio = enabled)
                 scope.launch { delay(200); refreshHighQualityAudio() }
+            }
+            BudsProtocol.ProtocolFamily.SONY_MDR_SPP -> {
+                log("TX Sony DSEE Upscaling [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(SonyProtocol.buildUpscalingSet(sonySeq, enabled))
+                _budsState.value = _budsState.value.copy(highQualityAudio = enabled)
             }
             BudsProtocol.ProtocolFamily.SOUNDPEATS_SPP -> {
                 log("TX SoundPEATS LDAC [${if (enabled) "ON" else "OFF"}]")
@@ -2538,6 +2612,22 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(NothingProtocol.buildBassBoostWrite(enabled, nothingLastBassLevel))
                 _budsState.value = _budsState.value.copy(dynamicAudio = enabled, bassLevel = nothingLastBassLevel)
                 scope.launch { delay(200); refreshDynamicAudio() }
+            }
+            BudsProtocol.ProtocolFamily.PIXEL_BUDS_SPP -> {
+                log("TX PixelBuds Volume EQ [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(PixelBudsProtocol.buildWriteSettingVarint(pixelActiveChannel, PixelBudsProtocol.SETTING_VOLUME_EQ, if (enabled) 1L else 0L))
+                _budsState.value = _budsState.value.copy(dynamicAudio = enabled)
+            }
+            BudsProtocol.ProtocolFamily.SENNHEISER_GAIA_SPP -> {
+                log("TX Sennheiser Bass Boost [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_BASS_BOOST, byteArrayOf(if (enabled) 0x01 else 0x00)))
+                _budsState.value = _budsState.value.copy(dynamicAudio = enabled)
+            }
+            BudsProtocol.ProtocolFamily.XIAOMI_SPP -> {
+                if (!xiaomiAuthenticated) return
+                log("TX Xiaomi Adaptive Sound [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(XiaomiProtocol.buildAdaptiveSoundSet(enabled))
+                _budsState.value = _budsState.value.copy(dynamicAudio = enabled)
             }
             BudsProtocol.ProtocolFamily.REALME_TL -> {
                 val frame = BudsProtocol.buildSwitchFeatureCommandFrame(BudsProtocol.FEATURE_ID_DYNAMIC_AUDIO, enabled)
@@ -2697,6 +2787,11 @@ class BudsConnectionManager(private val context: Context) {
                 _budsState.value = _budsState.value.copy(autoPlayPause = enabled)
                 scope.launch { delay(200); refreshAutoPlayPause() }
             }
+            BudsProtocol.ProtocolFamily.GALAXY_BUDS_SPP -> {
+                log("TX Galaxy AutoPause [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(GalaxyProtocol.buildAutoPauseWrite(enabled))
+                _budsState.value = _budsState.value.copy(autoPlayPause = enabled)
+            }
             BudsProtocol.ProtocolFamily.BOSE_BMAP_SPP -> {
                 sendRawBytes(BoseProtocol.buildAutoPauseSet(enabled))
                 _budsState.value = _budsState.value.copy(autoPlayPause = enabled)
@@ -2783,11 +2878,236 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_AUTO_ANSWER, byteArrayOf(if (enabled) 0x01 else 0x00)))
                 _budsState.value = _budsState.value.copy(autoAnswer = enabled)
             }
+            BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                centurionFeatureMap[LogitechCenturionProtocol.FEAT_AUTO_CALL_ANSWER]?.let { idx ->
+                    sendRawBytes(LogitechCenturionProtocol.buildSppCommand(idx, 0x1, nextCenturionSwId(), byteArrayOf(if (enabled) 0x01 else 0x00)))
+                    _budsState.value = _budsState.value.copy(autoAnswer = enabled)
+                }
+            }
             BudsProtocol.ProtocolFamily.REALME_TL -> {
                 val frame = BudsProtocol.buildSwitchFeatureCommandFrame(BudsProtocol.FEATURE_ID_AUTO_ANSWER, enabled)
                 log("TX AutoAnswer [${if (enabled) "ON" else "OFF"}]: ${frame.joinToString(" ") { "%02X".format(it) }}")
                 sendData(frame)
                 _budsState.value = _budsState.value.copy(autoAnswer = enabled)
+            }
+            else -> return
+        }
+    }
+
+    /**
+     * Extended multi-protocol controls (Pixel Buds Pro 2, Galaxy Buds, Sony, Sennheiser, Bose, Soundcore, Jabra, JBL, Xiaomi, Huawei)
+     */
+    fun setConversationDetection(enabled: Boolean) {
+        when (effectiveFamily) {
+            BudsProtocol.ProtocolFamily.PIXEL_BUDS_SPP -> {
+                log("TX PixelBuds ConversationDetection [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(PixelBudsProtocol.buildWriteSettingVarint(pixelActiveChannel, PixelBudsProtocol.SETTING_SPEECH_DETECTION, if (enabled) 1L else 0L))
+                _budsState.value = _budsState.value.copy(conversationDetection = enabled)
+            }
+            BudsProtocol.ProtocolFamily.GALAXY_BUDS_SPP -> {
+                log("TX Galaxy VoiceDetect [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(GalaxyProtocol.buildDetectConversationsWrite(enabled))
+                _budsState.value = _budsState.value.copy(conversationDetection = enabled)
+            }
+            else -> return
+        }
+    }
+
+    fun setTouchControlsLocked(locked: Boolean) {
+        when (effectiveFamily) {
+            BudsProtocol.ProtocolFamily.PIXEL_BUDS_SPP -> {
+                log("TX PixelBuds TouchControls [enabled=${!locked}]")
+                sendRawBytes(PixelBudsProtocol.buildWriteSettingVarint(pixelActiveChannel, PixelBudsProtocol.SETTING_GESTURE, if (locked) 0L else 1L))
+                _budsState.value = _budsState.value.copy(touchControlsLocked = locked)
+            }
+            BudsProtocol.ProtocolFamily.SENNHEISER_GAIA_SPP -> {
+                log("TX Sennheiser TouchLock [locked=$locked]")
+                // Sennheiser 0x1606 is inverted: 1 = locked/disabled, 0 = enabled
+                sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_TOUCH_CTRL, byteArrayOf(if (locked) 0x01 else 0x00)))
+                _budsState.value = _budsState.value.copy(touchControlsLocked = locked)
+            }
+            BudsProtocol.ProtocolFamily.SOUNDCORE_SPP -> {
+                log("TX Soundcore TouchLock [locked=$locked]")
+                sendRawBytes(SoundcoreProtocol.buildTouchLockSet(locked))
+                _budsState.value = _budsState.value.copy(touchControlsLocked = locked)
+            }
+            BudsProtocol.ProtocolFamily.GALAXY_BUDS_SPP -> {
+                log("TX Galaxy TouchpadLock [locked=$locked]")
+                sendRawBytes(GalaxyProtocol.buildTouchLockWrite(locked, activeModel))
+                _budsState.value = _budsState.value.copy(touchControlsLocked = locked)
+            }
+            else -> return
+        }
+    }
+
+    fun setAmbientVolume(level: Int) {
+        when (effectiveFamily) {
+            BudsProtocol.ProtocolFamily.SONY_MDR_SPP -> {
+                val clamped = level.coerceIn(1, 20)
+                val cur = _budsState.value
+                log("TX Sony AmbientLevel [$clamped]")
+                sendRawBytes(SonyProtocol.buildAncSet(sonySeq, AncMode.TRANSPARENCY, clamped, cur.focusOnVoice == true))
+                _budsState.value = cur.copy(ancMode = AncMode.TRANSPARENCY, ambientVolume = clamped, ambientVolumeMax = 20)
+            }
+            BudsProtocol.ProtocolFamily.GALAXY_BUDS_SPP -> {
+                val clamped = level.coerceIn(0, 3)
+                log("TX Galaxy AmbientVolume [$clamped]")
+                sendRawBytes(GalaxyProtocol.buildAmbientVolumeWrite(clamped))
+                _budsState.value = _budsState.value.copy(ambientVolume = clamped, ambientVolumeMax = 3)
+            }
+            else -> return
+        }
+    }
+
+    fun setFocusOnVoice(enabled: Boolean) {
+        when (effectiveFamily) {
+            BudsProtocol.ProtocolFamily.SONY_MDR_SPP -> {
+                val cur = _budsState.value
+                log("TX Sony FocusOnVoice [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(SonyProtocol.buildAncSet(sonySeq, AncMode.TRANSPARENCY, cur.ambientVolume ?: 16, enabled))
+                _budsState.value = cur.copy(ancMode = AncMode.TRANSPARENCY, focusOnVoice = enabled)
+            }
+            BudsProtocol.ProtocolFamily.HUAWEI_SPP -> {
+                log("TX Huawei Awareness VoiceBoost [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(HuaweiProtocol.buildAwarenessVoiceBoostWrite(enabled))
+                _budsState.value = _budsState.value.copy(ancMode = AncMode.TRANSPARENCY, focusOnVoice = enabled)
+            }
+            BudsProtocol.ProtocolFamily.XIAOMI_SPP -> {
+                if (!xiaomiAuthenticated) return
+                log("TX Xiaomi Transparency Voice [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(XiaomiProtocol.buildTransparencyVoiceSet(enabled))
+                _budsState.value = _budsState.value.copy(focusOnVoice = enabled)
+            }
+            else -> return
+        }
+    }
+
+    fun setWindNoiseReduction(enabled: Boolean) {
+        when (effectiveFamily) {
+            BudsProtocol.ProtocolFamily.SENNHEISER_GAIA_SPP -> {
+                log("TX Sennheiser AntiWind [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(SennheiserProtocol.buildAncModeSet(SennheiserProtocol.ANC_MODE_ANTI_WIND, if (enabled) 0x01 else 0x00))
+                _budsState.value = _budsState.value.copy(windNoiseReduction = enabled)
+            }
+            BudsProtocol.ProtocolFamily.BOSE_BMAP_SPP -> {
+                log("TX Bose WindNoise [${if (enabled) "ON" else "OFF"}]")
+                if (activeModel == BudsProtocol.BudsModel.BOSE_QC_45_35) {
+                    sendRawBytes(BoseProtocol.buildAnrWindSet(enabled))
+                } else {
+                    val cur = _budsState.value
+                    val cncVal = if (cur.ancMode == AncMode.TRANSPARENCY) 10 else 0
+                    val sp = if (cur.spatialAudio == true) 1 else 0
+                    sendRawBytes(BoseProtocol.buildAudioSettingsSet(cncVal, sp, enabled, cur.ancMode != AncMode.OFF))
+                }
+                _budsState.value = _budsState.value.copy(windNoiseReduction = enabled)
+            }
+            else -> return
+        }
+    }
+
+    fun setAudioBalance(balance: Int) {
+        if (effectiveFamily != BudsProtocol.ProtocolFamily.PIXEL_BUDS_SPP) return
+        val clamped = balance.coerceIn(-100, 100)
+        log("TX PixelBuds Balance [$clamped]")
+        sendRawBytes(PixelBudsProtocol.buildWriteSettingVarint(pixelActiveChannel, PixelBudsProtocol.SETTING_ASYMMETRY, PixelBudsProtocol.balanceToRaw(clamped)))
+        _budsState.value = _budsState.value.copy(audioBalance = clamped)
+    }
+
+    fun setHardwareMonoAudio(enabled: Boolean) {
+        if (effectiveFamily != BudsProtocol.ProtocolFamily.PIXEL_BUDS_SPP) return
+        log("TX PixelBuds HardwareMono [${if (enabled) "ON" else "OFF"}]")
+        sendRawBytes(PixelBudsProtocol.buildWriteSettingVarint(pixelActiveChannel, PixelBudsProtocol.SETTING_MONO, if (enabled) 1L else 0L))
+        _budsState.value = _budsState.value.copy(hardwareMonoAudio = enabled)
+    }
+
+    fun setHeadTracking(enabled: Boolean) {
+        if (effectiveFamily != BudsProtocol.ProtocolFamily.SENNHEISER_GAIA_SPP) return
+        log("TX Sennheiser HeadTracking [${if (enabled) "ON" else "OFF"}]")
+        sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_HEAD_TRACK, byteArrayOf(if (enabled) 0x01 else 0x00)))
+        _budsState.value = _budsState.value.copy(headTracking = enabled)
+    }
+
+    fun setBatteryProtection(enabled: Boolean) {
+        when (effectiveFamily) {
+            BudsProtocol.ProtocolFamily.SENNHEISER_GAIA_SPP -> {
+                log("TX Sennheiser BatteryProtection [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_SET_BATTERY_PROT, byteArrayOf(if (enabled) 0x01 else 0x00)))
+                _budsState.value = _budsState.value.copy(batteryProtection = enabled)
+            }
+            BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                centurionFeatureMap[LogitechCenturionProtocol.FEAT_BATTERY_SAVER]?.let { idx ->
+                    log("TX Zone Vibe BatterySaver [${if (enabled) "ON" else "OFF"}]")
+                    sendRawBytes(LogitechCenturionProtocol.buildSppCommand(idx, 0x1, nextCenturionSwId(), byteArrayOf(if (enabled) 0x01 else 0x00)))
+                    _budsState.value = _budsState.value.copy(batteryProtection = enabled)
+                }
+            }
+            else -> return
+        }
+    }
+
+    fun setAncWithOneEarbud(enabled: Boolean) {
+        if (effectiveFamily != BudsProtocol.ProtocolFamily.GALAXY_BUDS_SPP) return
+        log("TX Galaxy AncWithOneEarbud [${if (enabled) "ON" else "OFF"}]")
+        sendRawBytes(GalaxyProtocol.buildAncOneEarbudWrite(enabled))
+        _budsState.value = _budsState.value.copy(ancWithOneEarbud = enabled)
+    }
+
+    fun setProtocolSidetone(enabled: Boolean) {
+        when (effectiveFamily) {
+            BudsProtocol.ProtocolFamily.BOSE_BMAP_SPP -> {
+                log("TX Bose Sidetone [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(BoseProtocol.buildSidetoneSet(enabled))
+                _budsState.value = _budsState.value.copy(protocolSidetone = enabled)
+            }
+            BudsProtocol.ProtocolFamily.JABRA_SPP -> {
+                log("TX Jabra Sidetone [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(JabraProtocol.buildSidetoneSet(enabled))
+                _budsState.value = _budsState.value.copy(protocolSidetone = enabled)
+            }
+            BudsProtocol.ProtocolFamily.GALAXY_BUDS_SPP -> {
+                log("TX Galaxy Sidetone [${if (enabled) "ON" else "OFF"}]")
+                sendRawBytes(GalaxyProtocol.buildSidetoneWrite(enabled))
+                _budsState.value = _budsState.value.copy(protocolSidetone = enabled)
+            }
+            BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                centurionFeatureMap[LogitechCenturionProtocol.FEAT_HEADSET_AUDIO]?.let { idx ->
+                    log("TX Zone Vibe Sidetone [${if (enabled) "ON (5/10)" else "OFF (-1)"}]")
+                    sendRawBytes(LogitechCenturionProtocol.buildSppCommand(idx, 0x3, nextCenturionSwId(), LogitechCenturionProtocol.buildSidetonePayload(enabled)))
+                    _budsState.value = _budsState.value.copy(protocolSidetone = enabled)
+                }
+            }
+            else -> return
+        }
+    }
+
+    fun setProtocolAutoOffMinutes(minutes: Int) {
+        when (effectiveFamily) {
+            BudsProtocol.ProtocolFamily.SENNHEISER_GAIA_SPP -> {
+                log("TX Sennheiser AutoOff [${minutes}m]")
+                sendRawBytes(SennheiserProtocol.buildAutoOffSet(minutes))
+                _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = minutes)
+            }
+            BudsProtocol.ProtocolFamily.BOSE_BMAP_SPP -> {
+                log("TX Bose StandbyTimer [${minutes}m]")
+                sendRawBytes(BoseProtocol.buildStandbyTimerSet(minutes))
+                _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = minutes)
+            }
+            BudsProtocol.ProtocolFamily.JABRA_SPP -> {
+                log("TX Jabra SleepTimer [${minutes}m]")
+                sendRawBytes(JabraProtocol.buildSleepSet(minutes))
+                _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = minutes)
+            }
+            BudsProtocol.ProtocolFamily.JBL_GATT -> {
+                log("TX JBL AutoOff [${minutes}m]")
+                sendRawBytes(JblProtocol.buildAutoOffSet(minutes))
+                _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = minutes)
+            }
+            BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                centurionFeatureMap[LogitechCenturionProtocol.FEAT_AUTO_SLEEP]?.let { idx ->
+                    log("TX Zone Vibe AutoSleep [${minutes}m]")
+                    sendRawBytes(LogitechCenturionProtocol.buildSppCommand(idx, 0x1, nextCenturionSwId(), byteArrayOf(minutes.coerceIn(0, 240).toByte())))
+                    _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = minutes)
+                }
             }
             else -> return
         }
@@ -3052,6 +3372,31 @@ class BudsConnectionManager(private val context: Context) {
                     customEqGains = clampedGains
                 )
             }
+            BudsProtocol.ProtocolFamily.JABRA_SPP -> {
+                log("TX Jabra CustomEQ [gains=$clampedGains]")
+                scope.launch {
+                    for (pkt in JabraProtocol.buildCustomEqPackets(clampedGains)) {
+                        sendRawBytes(pkt)
+                        delay(50)
+                    }
+                }
+                _budsState.value = currentState.copy(
+                    eqPreset = null,
+                    activeCustomEqName = "Custom",
+                    customEqGains = clampedGains
+                )
+            }
+            BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                centurionFeatureMap[LogitechCenturionProtocol.FEAT_EQ_SET]?.let { idx ->
+                    log("TX Zone Vibe CustomEQ [gains=$clampedGains]")
+                    sendRawBytes(LogitechCenturionProtocol.buildSppCommand(idx, 0x1, nextCenturionSwId(), LogitechCenturionProtocol.buildCustomEqPayload(clampedGains)))
+                    _budsState.value = currentState.copy(
+                        eqPreset = null,
+                        activeCustomEqName = "Custom",
+                        customEqGains = clampedGains
+                    )
+                }
+            }
             BudsProtocol.ProtocolFamily.SOUNDPEATS_SPP -> {
                 log("TX SoundPEATS Parametric CustomEQ [gains=$clampedGains]")
                 scope.launch {
@@ -3228,6 +3573,12 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(JieliRcspProtocol.buildRename(nextJieliSeq(), newName))
                 true
             }
+            BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                val idx = centurionFeatureMap[LogitechCenturionProtocol.FEAT_DEVICE_NAME] ?: return false
+                log("TX Zone Vibe Rename -> \"$newName\"")
+                sendRawBytes(LogitechCenturionProtocol.buildSppCommand(idx, 0x1, nextCenturionSwId(), LogitechCenturionProtocol.buildNamePayload(newName)))
+                true
+            }
             else -> false
         }
     }
@@ -3286,6 +3637,23 @@ class BudsConnectionManager(private val context: Context) {
                 log("TX JBL EQ [${preset.name}]")
                 sendRawBytes(JblProtocol.buildEqSet(preset))
                 applyStandardEqState(preset)
+            }
+            BudsProtocol.ProtocolFamily.JABRA_SPP -> {
+                log("TX Jabra EQ [${preset.name}]")
+                scope.launch {
+                    for (pkt in JabraProtocol.buildEqPresetPackets(preset)) {
+                        sendRawBytes(pkt)
+                        delay(50)
+                    }
+                }
+                applyStandardEqState(preset)
+            }
+            BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                centurionFeatureMap[LogitechCenturionProtocol.FEAT_EQ_SET]?.let { idx ->
+                    log("TX Zone Vibe EQ [${preset.name}]")
+                    sendRawBytes(LogitechCenturionProtocol.buildSppCommand(idx, 0x1, nextCenturionSwId(), LogitechCenturionProtocol.buildEqPresetPayload(preset)))
+                    applyStandardEqState(preset)
+                }
             }
             BudsProtocol.ProtocolFamily.EDIFIER_SPP -> {
                 log("TX Edifier EQ [${preset.name}]")
@@ -3554,9 +3922,15 @@ class BudsConnectionManager(private val context: Context) {
                     delay(80)
                     sendRawBytes(BoseProtocol.buildAnrReq())
                     delay(80)
+                    sendRawBytes(BoseProtocol.buildAudioSettingsReq())
+                    delay(80)
                     sendRawBytes(BoseProtocol.buildEqReq())
                     delay(80)
                     sendRawBytes(BoseProtocol.buildMultipointReq())
+                    delay(80)
+                    sendRawBytes(BoseProtocol.buildSidetoneReq())
+                    delay(80)
+                    sendRawBytes(BoseProtocol.buildStandbyTimerReq())
                     delay(80)
                     sendRawBytes(BoseProtocol.buildAutoPauseReq())
                     delay(80)
@@ -3582,13 +3956,58 @@ class BudsConnectionManager(private val context: Context) {
                     delay(60)
                     sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_TRANSPARENT))
                     delay(60)
+                    sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_ANC_MODES))
+                    delay(60)
+                    sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_ANC_LEVEL))
+                    delay(60)
                     sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_AUTO_PAUSE))
                     delay(60)
                     sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_AUTO_ANSWER))
                     delay(60)
+                    sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_BASS_BOOST))
+                    delay(60)
+                    sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_TOUCH_CTRL))
+                    delay(60)
                     sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_SPATIAL))
                     delay(60)
+                    sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_HEAD_TRACK))
+                    delay(60)
+                    sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_BATTERY_PROT))
+                    delay(60)
+                    sendRawBytes(SennheiserProtocol.buildPacket(SennheiserProtocol.CMD_GET_TIMER))
+                    delay(60)
                     sendRawBytes(SennheiserProtocol.buildEqGainsReq())
+                    startPolling(gen)
+                    return@launch
+                }
+                BudsProtocol.ProtocolFamily.JABRA_SPP -> {
+                    sendRawBytes(JabraProtocol.buildBatteryReq())
+                    delay(70)
+                    sendRawBytes(JabraProtocol.buildAmbienceReq())
+                    delay(70)
+                    sendRawBytes(JabraProtocol.buildNoiseModeReq())
+                    delay(70)
+                    sendRawBytes(JabraProtocol.buildSidetoneReq())
+                    delay(70)
+                    sendRawBytes(JabraProtocol.buildSleepReq())
+                    delay(70)
+                    sendRawBytes(JabraProtocol.buildEqModeReq())
+                    delay(70)
+                    sendRawBytes(JabraProtocol.buildEqCurveReq())
+                    startPolling(gen)
+                    return@launch
+                }
+                BudsProtocol.ProtocolFamily.LOGITECH_CENTURION -> {
+                    centurionFeatureMap.clear()
+                    centurionIndexToId.clear()
+                    centurionPendingDiscovery.clear()
+                    for (featId in LogitechCenturionProtocol.DISCOVERY_FEATURES) {
+                        if (gen != sessionGen.get()) return@launch
+                        val sw = nextCenturionSwId()
+                        centurionPendingDiscovery[sw] = featId
+                        sendRawBytes(LogitechCenturionProtocol.buildRootGetFeatureSpp(featId, sw))
+                        delay(55)
+                    }
                     startPolling(gen)
                     return@launch
                 }
@@ -3604,8 +4023,12 @@ class BudsConnectionManager(private val context: Context) {
                     sendRawBytes(JblProtocol.buildBatteryReq())
                     delay(120)
                     sendRawBytes(JblProtocol.buildNoiseReq())
-                    delay(120)
+                    delay(100)
+                    sendRawBytes(JblProtocol.buildAncTuningReq())
+                    delay(100)
                     sendRawBytes(JblProtocol.buildStatusReq(0x31))
+                    delay(100)
+                    sendRawBytes(JblProtocol.buildStatusReq(0x33))
                     delay(100)
                     sendRawBytes(JblProtocol.buildStatusReq(0x34))
                     delay(100)
@@ -4845,9 +5268,19 @@ class BudsConnectionManager(private val context: Context) {
                     val ancLevel = if (!activeModel.isHonorChoice && data.size >= 2 && modeByte == 1) {
                         HuaweiProtocol.AncLevel.fromByte(data[0])
                     } else null
-                    if (ancMode != null) {
-                        log("RX Huawei/Honor ANC: ${ancMode.name}${if (ancLevel != null) " (${ancLevel.name})" else ""}")
-                        _budsState.value = _budsState.value.copy(ancMode = ancMode, ancLevel = ancLevel)
+                    val effectiveMode = if (ancMode == AncMode.NOISE_REDUCTION && ancLevel == HuaweiProtocol.AncLevel.DYNAMIC) {
+                        AncMode.ADAPTIVE
+                    } else ancMode
+                    val voiceBoost = if (!activeModel.isHonorChoice && data.size >= 2 && modeByte == 2) {
+                        (data[0].toInt() and 0xFF) == 1
+                    } else _budsState.value.focusOnVoice
+                    if (effectiveMode != null) {
+                        log("RX Huawei/Honor ANC: ${effectiveMode.name}${if (ancLevel != null) " (${ancLevel.name})" else ""}")
+                        _budsState.value = _budsState.value.copy(
+                            ancMode = effectiveMode,
+                            ancLevel = ancLevel,
+                            focusOnVoice = voiceBoost
+                        )
                     }
                 }
             }
@@ -5204,8 +5637,23 @@ class BudsConnectionManager(private val context: Context) {
                         ncAsmMode == 0 -> AncMode.NOISE_REDUCTION
                         else -> AncMode.TRANSPARENCY
                     }
-                    log("RX Sony ANC: ${mode.name}")
-                    _budsState.value = _budsState.value.copy(ancMode = mode)
+                    val voice = if (p.size >= 6) (p[5].toInt() and 0xFF) == 1 else _budsState.value.focusOnVoice
+                    val ambLvl = if (p.size >= 7 && (p[6].toInt() and 0xFF) in 1..20) (p[6].toInt() and 0xFF) else _budsState.value.ambientVolume
+                    log("RX Sony ANC: ${mode.name} (amb=$ambLvl, voice=$voice)")
+                    _budsState.value = _budsState.value.copy(
+                        ancMode = mode,
+                        ambientVolume = ambLvl,
+                        ambientVolumeMax = 20,
+                        focusOnVoice = voice
+                    )
+                }
+            }
+            SonyProtocol.CMD_AUDIO_RET_PARAM,
+            SonyProtocol.CMD_AUDIO_NTFY_PARAM -> {
+                if (p.size >= 3 && p[1] == SonyProtocol.AUDIO_INQUIRED_UPSCALING) {
+                    val on = (p[2].toInt() and 0xFF) != 0
+                    log("RX Sony DSEE Upscaling: ${if (on) "ON" else "OFF"}")
+                    _budsState.value = _budsState.value.copy(highQualityAudio = on)
                 }
             }
             SonyProtocol.CMD_EQ_RET_PARAM,
@@ -5298,12 +5746,28 @@ class BudsConnectionManager(private val context: Context) {
                     BoseProtocol.FUNC_MULTIPOINT.toInt() -> {
                         _budsState.value = _budsState.value.copy(dualConnection = (p[0].toInt() and 0x01) != 0)
                     }
+                    BoseProtocol.FUNC_SIDETONE.toInt() -> {
+                        _budsState.value = _budsState.value.copy(protocolSidetone = (p[0].toInt() and 0xFF) != 0)
+                    }
+                    BoseProtocol.FUNC_STANDBY_TIMER.toInt() -> {
+                        _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = p[0].toInt() and 0xFF)
+                    }
                     BoseProtocol.FUNC_AUTO_PAUSE.toInt() -> {
                         _budsState.value = _budsState.value.copy(autoPlayPause = (p[0].toInt() and 0xFF) != 0)
                     }
                     BoseProtocol.FUNC_AUTO_ANSWER.toInt() -> {
                         _budsState.value = _budsState.value.copy(autoAnswer = (p[0].toInt() and 0xFF) != 0)
                     }
+                }
+            }
+            BoseProtocol.BLOCK_AUDIO_MODES.toInt() -> {
+                if (pkg.function == BoseProtocol.FUNC_AUDIO_SETTINGS.toInt() && p.size >= 5) {
+                    val spatialOn = (p[2].toInt() and 0xFF) != 0
+                    val windOn = (p[3].toInt() and 0xFF) != 0
+                    _budsState.value = _budsState.value.copy(
+                        spatialAudio = spatialOn,
+                        windNoiseReduction = windOn
+                    )
                 }
             }
         }
@@ -5427,7 +5891,9 @@ class BudsConnectionManager(private val context: Context) {
                             sendRawBytes(XiaomiProtocol.buildGetConfigReq(XiaomiProtocol.CFG_EQ_PRESET)); delay(80)
                             sendRawBytes(XiaomiProtocol.buildCustomEqReq()); delay(80)
                             sendRawBytes(XiaomiProtocol.buildGetConfigReq(XiaomiProtocol.CFG_MULTIPOINT)); delay(80)
-                            sendRawBytes(XiaomiProtocol.buildGetConfigReq(XiaomiProtocol.CFG_AUTO_ANSWER))
+                            sendRawBytes(XiaomiProtocol.buildGetConfigReq(XiaomiProtocol.CFG_AUTO_ANSWER)); delay(80)
+                            sendRawBytes(XiaomiProtocol.buildGetConfigReq(XiaomiProtocol.CFG_ADAPTIVE_ANC)); delay(80)
+                            sendRawBytes(XiaomiProtocol.buildGetConfigReq(XiaomiProtocol.CFG_ADAPTIVE_SOUND))
                         }
                     }
                 }
@@ -5525,15 +5991,32 @@ class BudsConnectionManager(private val context: Context) {
                                 )
                             }
                         }
-                        XiaomiProtocol.CFG_EFFECT_STRENGTH -> if (data.size >= 2 && v == 1) {
-                            val lvl = when (data[1].toInt() and 0xFF) {
-                                1 -> HuaweiProtocol.AncLevel.COMFORT
-                                0 -> HuaweiProtocol.AncLevel.GENERAL
-                                2 -> HuaweiProtocol.AncLevel.ULTRA
-                                3 -> HuaweiProtocol.AncLevel.DYNAMIC
-                                else -> null
+                        XiaomiProtocol.CFG_EFFECT_STRENGTH -> if (data.size >= 2) {
+                            if (v == 1) {
+                                val lvl = when (data[1].toInt() and 0xFF) {
+                                    1 -> HuaweiProtocol.AncLevel.COMFORT
+                                    0 -> HuaweiProtocol.AncLevel.GENERAL
+                                    2 -> HuaweiProtocol.AncLevel.ULTRA
+                                    3 -> HuaweiProtocol.AncLevel.DYNAMIC
+                                    else -> null
+                                }
+                                if (lvl != null) {
+                                    _budsState.value = _budsState.value.copy(
+                                        ancLevel = lvl,
+                                        ancMode = if (lvl == HuaweiProtocol.AncLevel.DYNAMIC && _budsState.value.ancMode == AncMode.NOISE_REDUCTION) AncMode.ADAPTIVE else _budsState.value.ancMode
+                                    )
+                                }
+                            } else if (v == 2) {
+                                _budsState.value = _budsState.value.copy(focusOnVoice = (data[1].toInt() and 0xFF) != 0)
                             }
-                            if (lvl != null) _budsState.value = _budsState.value.copy(ancLevel = lvl)
+                        }
+                        XiaomiProtocol.CFG_ADAPTIVE_ANC -> {
+                            if (v != 0) {
+                                _budsState.value = _budsState.value.copy(ancMode = AncMode.ADAPTIVE, ancLevel = HuaweiProtocol.AncLevel.DYNAMIC)
+                            }
+                        }
+                        XiaomiProtocol.CFG_ADAPTIVE_SOUND -> {
+                            _budsState.value = _budsState.value.copy(dynamicAudio = v != 0)
                         }
                     }
                 }
@@ -5567,16 +6050,50 @@ class BudsConnectionManager(private val context: Context) {
                 updateBatteryState(listOf(cur.leftBattery.copy(isCharging = chg), cur.rightBattery.copy(isCharging = chg)), isSnapshot = false)
             }
             SennheiserProtocol.CMD_GET_ANC_ENABLED -> {
-                if (v != 0) _budsState.value = _budsState.value.copy(ancMode = AncMode.NOISE_REDUCTION)
-                else if (_budsState.value.ancMode == AncMode.NOISE_REDUCTION) _budsState.value = _budsState.value.copy(ancMode = AncMode.OFF)
+                if (v != 0) {
+                    if (_budsState.value.ancMode != AncMode.TRANSPARENCY && _budsState.value.ancMode != AncMode.ADAPTIVE) {
+                        _budsState.value = _budsState.value.copy(ancMode = AncMode.NOISE_REDUCTION)
+                    }
+                } else {
+                    _budsState.value = _budsState.value.copy(ancMode = AncMode.OFF)
+                }
             }
             SennheiserProtocol.CMD_GET_TRANSPARENT -> {
                 if (v != 0) _budsState.value = _budsState.value.copy(ancMode = AncMode.TRANSPARENCY)
-                else if (_budsState.value.ancMode == AncMode.TRANSPARENCY) _budsState.value = _budsState.value.copy(ancMode = AncMode.OFF)
+                else if (_budsState.value.ancMode == AncMode.TRANSPARENCY) _budsState.value = _budsState.value.copy(ancMode = AncMode.NOISE_REDUCTION)
+            }
+            SennheiserProtocol.CMD_GET_ANC_MODES -> {
+                var i = 0
+                while (i + 1 < p.size) {
+                    val mId = p[i]
+                    val mVal = p[i + 1].toInt() and 0xFF
+                    if (mId == SennheiserProtocol.ANC_MODE_ADAPTIVE && mVal == 1 && _budsState.value.ancMode != AncMode.OFF && _budsState.value.ancMode != AncMode.TRANSPARENCY) {
+                        _budsState.value = _budsState.value.copy(ancMode = AncMode.ADAPTIVE, ancLevel = HuaweiProtocol.AncLevel.DYNAMIC)
+                    } else if (mId == SennheiserProtocol.ANC_MODE_ANTI_WIND) {
+                        _budsState.value = _budsState.value.copy(windNoiseReduction = mVal != 0)
+                    }
+                    i += 2
+                }
+            }
+            SennheiserProtocol.CMD_GET_ANC_LEVEL -> if (v <= 100) {
+                val lvl = when {
+                    v <= 20 -> HuaweiProtocol.AncLevel.ULTRA
+                    v <= 60 -> HuaweiProtocol.AncLevel.GENERAL
+                    else -> HuaweiProtocol.AncLevel.COMFORT
+                }
+                _budsState.value = _budsState.value.copy(ancLevel = lvl)
             }
             SennheiserProtocol.CMD_GET_AUTO_PAUSE -> _budsState.value = _budsState.value.copy(autoPlayPause = v != 0)
             SennheiserProtocol.CMD_GET_AUTO_ANSWER -> _budsState.value = _budsState.value.copy(autoAnswer = v != 0)
+            SennheiserProtocol.CMD_GET_BASS_BOOST -> _budsState.value = _budsState.value.copy(dynamicAudio = v != 0)
+            SennheiserProtocol.CMD_GET_TOUCH_CTRL -> _budsState.value = _budsState.value.copy(touchControlsLocked = v != 0)
             SennheiserProtocol.CMD_GET_SPATIAL -> _budsState.value = _budsState.value.copy(spatialAudio = v != 0)
+            SennheiserProtocol.CMD_GET_HEAD_TRACK -> _budsState.value = _budsState.value.copy(headTracking = v != 0)
+            SennheiserProtocol.CMD_GET_BATTERY_PROT -> _budsState.value = _budsState.value.copy(batteryProtection = v != 0)
+            SennheiserProtocol.CMD_GET_TIMER -> if (p.size >= 4) {
+                val secs = ((p[2].toInt() and 0xFF) shl 8) or (p[3].toInt() and 0xFF)
+                _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = secs / 60)
+            }
             SennheiserProtocol.CMD_GET_EQ_GAINS -> if (p.size >= 5) {
                 val startOff = if (p.size >= 6) p.size - 5 else 0
                 val raw = List(5) { idx -> p[startOff + idx].toInt() } // signed bytes
@@ -5616,6 +6133,12 @@ class BudsConnectionManager(private val context: Context) {
                 }
                 if (mode != null) _budsState.value = _budsState.value.copy(ancMode = mode)
             }
+            JabraProtocol.FEAT_SIDETONE -> if (p.isNotEmpty()) {
+                _budsState.value = _budsState.value.copy(protocolSidetone = (p[0].toInt() and 0xFF) == 0)
+            }
+            JabraProtocol.FEAT_SLEEP -> if (p.isNotEmpty()) {
+                _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = (p[0].toInt() and 0xFF) * 15)
+            }
         }
     }
 
@@ -5630,14 +6153,21 @@ class BudsConnectionManager(private val context: Context) {
                 sendRawBytes(PixelBudsProtocol.buildRpcFrame(pixelActiveChannel, PixelBudsProtocol.METHOD_SUB_RUNTIME))
                 delay(60)
                 sendRawBytes(PixelBudsProtocol.buildRpcFrame(pixelActiveChannel, PixelBudsProtocol.METHOD_SUB_SETTINGS))
-                delay(60)
-                sendRawBytes(PixelBudsProtocol.buildReadSetting(pixelActiveChannel, PixelBudsProtocol.SETTING_ANC))
-                delay(60)
-                sendRawBytes(PixelBudsProtocol.buildReadSetting(pixelActiveChannel, PixelBudsProtocol.SETTING_OHD))
-                delay(60)
-                sendRawBytes(PixelBudsProtocol.buildReadSetting(pixelActiveChannel, PixelBudsProtocol.SETTING_MULTIPOINT))
-                delay(60)
-                sendRawBytes(PixelBudsProtocol.buildReadSetting(pixelActiveChannel, PixelBudsProtocol.SETTING_USER_EQ))
+                val settingsToRead = intArrayOf(
+                    PixelBudsProtocol.SETTING_ANC,
+                    PixelBudsProtocol.SETTING_OHD,
+                    PixelBudsProtocol.SETTING_GESTURE,
+                    PixelBudsProtocol.SETTING_MULTIPOINT,
+                    PixelBudsProtocol.SETTING_VOLUME_EQ,
+                    PixelBudsProtocol.SETTING_USER_EQ,
+                    PixelBudsProtocol.SETTING_ASYMMETRY,
+                    PixelBudsProtocol.SETTING_MONO,
+                    PixelBudsProtocol.SETTING_SPEECH_DETECTION
+                )
+                for (id in settingsToRead) {
+                    delay(60)
+                    sendRawBytes(PixelBudsProtocol.buildReadSetting(pixelActiveChannel, id))
+                }
             }
             return
         }
@@ -5683,12 +6213,18 @@ class BudsConnectionManager(private val context: Context) {
                         if (sv.wire != 0) continue
                         when (sv.num) {
                             PixelBudsProtocol.SETTING_OHD -> _budsState.value = _budsState.value.copy(autoPlayPause = sv.varint != 0L)
+                            PixelBudsProtocol.SETTING_GESTURE -> _budsState.value = _budsState.value.copy(touchControlsLocked = sv.varint == 0L)
                             PixelBudsProtocol.SETTING_MULTIPOINT -> _budsState.value = _budsState.value.copy(dualConnection = sv.varint != 0L)
+                            PixelBudsProtocol.SETTING_VOLUME_EQ -> _budsState.value = _budsState.value.copy(dynamicAudio = sv.varint != 0L)
+                            PixelBudsProtocol.SETTING_ASYMMETRY -> _budsState.value = _budsState.value.copy(audioBalance = PixelBudsProtocol.balanceFromRaw(sv.varint.toInt()))
+                            PixelBudsProtocol.SETTING_MONO -> _budsState.value = _budsState.value.copy(hardwareMonoAudio = sv.varint != 0L)
+                            PixelBudsProtocol.SETTING_SPEECH_DETECTION -> _budsState.value = _budsState.value.copy(conversationDetection = sv.varint != 0L)
                             PixelBudsProtocol.SETTING_ANC -> {
                                 val mode = when (sv.varint.toInt()) {
                                     1 -> AncMode.OFF
-                                    2, 4 -> AncMode.NOISE_REDUCTION
+                                    2 -> AncMode.NOISE_REDUCTION
                                     3 -> AncMode.TRANSPARENCY
+                                    4 -> AncMode.ADAPTIVE
                                     else -> null
                                 }
                                 if (mode != null) _budsState.value = _budsState.value.copy(ancMode = mode)
@@ -5737,11 +6273,24 @@ class BudsConnectionManager(private val context: Context) {
                     else -> AncMode.OFF
                 }
                 _budsState.value = _budsState.value.copy(ancMode = mode)
+            } else if (p.size >= 3 && (p[0].toInt() and 0xFF) == 0x22 && (p[1].toInt() and 0xFF) == 0x04) {
+                val rawLvl = p[2].toInt() and 0xFF
+                val lvl = when {
+                    rawLvl <= 2 -> HuaweiProtocol.AncLevel.COMFORT
+                    rawLvl <= 5 -> HuaweiProtocol.AncLevel.GENERAL
+                    else -> HuaweiProtocol.AncLevel.ULTRA
+                }
+                _budsState.value = _budsState.value.copy(ancLevel = lvl)
             }
             JblProtocol.CMD_STATUS_RET -> if (p.size >= 2) {
                 when (p[0].toInt() and 0xFF) {
                     0x31 -> if ((p[1].toInt() and 0xFF) != 0) _budsState.value = _budsState.value.copy(ancMode = AncMode.NOISE_REDUCTION)
                     0x32 -> if ((p[1].toInt() and 0xFF) != 0) _budsState.value = _budsState.value.copy(ancMode = AncMode.TRANSPARENCY)
+                    0x33 -> {
+                        val on = (p[1].toInt() and 0xFF) != 0
+                        val mins = if (on && p.size >= 3) (p[2].toInt() and 0xFF) else 0
+                        _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = mins)
+                    }
                     0x34 -> {
                         val code = p[1].toInt() and 0xFF
                         val eq = when (code) {
@@ -5924,7 +6473,12 @@ class BudsConnectionManager(private val context: Context) {
                 if (bats.isNotEmpty()) updateBatteryState(bats, isSnapshot = true)
             }
             OneMoreProtocol.CMD_ANC_GET -> {
-                OneMoreProtocol.parseAncMode(p)?.let { _budsState.value = _budsState.value.copy(ancMode = it) }
+                OneMoreProtocol.parseAncMode(p)?.let { (mode, lvl) ->
+                    _budsState.value = _budsState.value.copy(
+                        ancMode = mode,
+                        ancLevel = lvl ?: _budsState.value.ancLevel
+                    )
+                }
             }
             OneMoreProtocol.CMD_CONN_MODE_GET -> {
                 _budsState.value = _budsState.value.copy(
@@ -6297,6 +6851,94 @@ class BudsConnectionManager(private val context: Context) {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private fun nextCenturionSwId(): Int {
+        centurionSwId = (centurionSwId % 14) + 1
+        return centurionSwId
+    }
+
+    private fun handleIncomingCenturionPacket(msg: LogitechCenturionProtocol.Message) {
+        if (msg.featureIndex == 0x00 && msg.functionId == 0x0 && msg.payload.isNotEmpty()) {
+            val featId = centurionPendingDiscovery.remove(msg.swId) ?: return
+            val foundIdx = msg.payload[0].toInt() and 0xFF
+            if (foundIdx in 1..254) {
+                centurionFeatureMap[featId] = foundIdx
+                centurionIndexToId[foundIdx] = featId
+                log("RX Zone Vibe Feature 0x%04X -> idx=%d".format(featId, foundIdx))
+                when (featId) {
+                    LogitechCenturionProtocol.FEAT_BATTERY_SOC ->
+                        sendRawBytes(LogitechCenturionProtocol.buildSppCommand(foundIdx, 0x0, nextCenturionSwId()))
+                    LogitechCenturionProtocol.FEAT_EQ_SET ->
+                        sendRawBytes(LogitechCenturionProtocol.buildSppCommand(foundIdx, 0x0, nextCenturionSwId()))
+                    LogitechCenturionProtocol.FEAT_HEADSET_AUDIO ->
+                        sendRawBytes(LogitechCenturionProtocol.buildSppCommand(foundIdx, 0x2, nextCenturionSwId()))
+                    LogitechCenturionProtocol.FEAT_AUTO_SLEEP ->
+                        sendRawBytes(LogitechCenturionProtocol.buildSppCommand(foundIdx, 0x0, nextCenturionSwId()))
+                    LogitechCenturionProtocol.FEAT_AUTO_CALL_ANSWER ->
+                        sendRawBytes(LogitechCenturionProtocol.buildSppCommand(foundIdx, 0x0, nextCenturionSwId()))
+                    LogitechCenturionProtocol.FEAT_BATTERY_SAVER ->
+                        sendRawBytes(LogitechCenturionProtocol.buildSppCommand(foundIdx, 0x0, nextCenturionSwId()))
+                }
+            }
+            return
+        }
+
+        val featId = centurionIndexToId[msg.featureIndex] ?: return
+        when (featId) {
+            LogitechCenturionProtocol.FEAT_BATTERY_SOC -> {
+                val parsed = LogitechCenturionProtocol.parseBatteryStatus(msg.payload) ?: return
+                val (pct, chg, _) = parsed
+                val cur = _budsState.value
+                _budsState.value = cur.copy(
+                    leftBattery = BudsProtocol.BatteryInfo(ComponentRole.LEFT_EAR, pct, chg),
+                    rightBattery = BudsProtocol.BatteryInfo(ComponentRole.RIGHT_EAR, pct, chg)
+                )
+            }
+            LogitechCenturionProtocol.FEAT_EQ_SET -> {
+                val (preset, bands) = LogitechCenturionProtocol.parseEqPreset(msg.payload)
+                val cur = _budsState.value
+                _budsState.value = cur.copy(
+                    eqPreset = preset,
+                    customEqGains = bands ?: cur.customEqGains,
+                    activeCustomEqName = if (preset == null && bands != null) "Custom" else null
+                )
+            }
+            LogitechCenturionProtocol.FEAT_HEADSET_AUDIO -> {
+                if (msg.functionId == 0x2 || msg.functionId == 0x4) {
+                    if (msg.functionId == 0x4 && msg.swId == 0) {
+                        LogitechCenturionProtocol.parseSidetoneEnabled(msg.payload)?.let { on ->
+                            _budsState.value = _budsState.value.copy(protocolSidetone = on)
+                        }
+                    } else if (msg.functionId == 0x2) {
+                        LogitechCenturionProtocol.parseSidetoneEnabled(msg.payload)?.let { on ->
+                            _budsState.value = _budsState.value.copy(protocolSidetone = on)
+                        }
+                    } else if (msg.functionId == 0x4) {
+                        LogitechCenturionProtocol.parseAncMode(msg.payload)?.let { mode ->
+                            _budsState.value = _budsState.value.copy(ancMode = mode)
+                        }
+                    }
+                } else if (msg.functionId == 0x1 && msg.swId == 0) {
+                    // ev 0x1 ANC_CHANGE
+                    LogitechCenturionProtocol.parseAncMode(msg.payload)?.let { mode ->
+                        _budsState.value = _budsState.value.copy(ancMode = mode)
+                    }
+                }
+            }
+            LogitechCenturionProtocol.FEAT_AUTO_SLEEP -> {
+                val mins = msg.payload.firstOrNull()?.toInt()?.and(0xFF) ?: return
+                _budsState.value = _budsState.value.copy(protocolAutoOffMinutes = mins)
+            }
+            LogitechCenturionProtocol.FEAT_AUTO_CALL_ANSWER -> {
+                val on = msg.payload.firstOrNull()?.toInt()?.and(0xFF) ?: return
+                _budsState.value = _budsState.value.copy(autoAnswer = on != 0)
+            }
+            LogitechCenturionProtocol.FEAT_BATTERY_SAVER -> {
+                val on = msg.payload.firstOrNull()?.toInt()?.and(0xFF) ?: return
+                _budsState.value = _budsState.value.copy(batteryProtection = on != 0)
             }
         }
     }
