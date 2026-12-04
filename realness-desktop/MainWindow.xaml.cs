@@ -45,8 +45,15 @@ public partial class MainWindow : Window
     private bool _suppressEvents;
     private bool _allowExit;
 
-    public MainWindow()
+    private readonly string? _startupAction;
+    private readonly ulong _startupAddr;
+    private readonly bool _startupFlag;
+
+    public MainWindow(string? startupAction = null, ulong startupAddr = 0, bool startupFlag = false)
     {
+        _startupAction = startupAction;
+        _startupAddr = startupAddr;
+        _startupFlag = startupFlag;
         InitializeComponent();
         SourceInitialized += (_, _) => ApplyDarkTitleBar();
         Loaded += MainWindow_Loaded;
@@ -91,6 +98,10 @@ public partial class MainWindow : Window
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         if (Opacity == 0) return; // smoke-test mode
+        if (_startupAction == "hfp")
+            await ExecuteStartupHfpAsync(_startupAddr, _startupFlag);
+        else if (_startupAction == "mono")
+            await ExecuteStartupMonoAsync(_startupFlag);
         _autoConnectTimer.Start();
         await TryAutoConnectAsync();
         await CheckUpdatesAsync(force: false);
@@ -843,20 +854,61 @@ public partial class MainWindow : Window
         var (ok, needsElev, err) = await Task.Run(() => WindowsBluetoothTransport.SetHandsFreeState(addr, wantEnabled));
         if (!ok && needsElev)
         {
-            AppendLog("Hands-Free toggle requires Administrator privileges — launching UAC helper...");
-            ok = await RunElevatedHfpHelperAsync(addr, wantEnabled);
+            AppendLog("Hands-Free toggle requires Administrator privileges — relaunching elevated for this session...");
+            if (TryRelaunchElevated($"--elevate-hfp {addr} {(wantEnabled ? 1 : 0)}"))
+            {
+                DisconnectAll(manual: false);
+                _allowExit = true;
+                Close();
+                return;
+            }
+            AppendLog("Elevation cancelled by user.");
+            ShowToast(T("Отменено (UAC)", "Elevation cancelled (UAC)"));
+            SyncHandsFreeUi();
+            return;
         }
 
         AppendLog(ok ? $"Hands-Free (HFP) {(wantEnabled ? "ENABLED" : "DISABLED")}." : $"Hands-Free toggle failed (error {err}).");
         ShowToast(ok
             ? (wantEnabled ? T("Hands-Free (HFP) включён", "Hands-Free (HFP) enabled") : T("Hands-Free отключён — чистый A2DP стерео", "Hands-Free disabled — pure A2DP stereo"))
-            : T("Не удалось переключить Hands-Free (отменён UAC или ошибка)", "Failed to toggle Hands-Free"));
+            : T("Не удалось переключить Hands-Free", "Failed to toggle Hands-Free"));
 
         await Task.Delay(350);
         SyncHandsFreeUi();
     }
 
-    private static Task<bool> RunElevatedHfpHelperAsync(ulong btAddr, bool enable) => Task.Run(() =>
+    private async Task ExecuteStartupHfpAsync(ulong addr, bool wantEnabled)
+    {
+        AppendLog($"Elevated session started — applying Hands-Free (HFP) -> {(wantEnabled ? "ON" : "OFF")}...");
+        var (ok, _, err) = await Task.Run(() => WindowsBluetoothTransport.SetHandsFreeState(addr, wantEnabled));
+        AppendLog(ok ? $"Hands-Free (HFP) {(wantEnabled ? "ENABLED" : "DISABLED")} (elevated session active — no further UAC)." : $"Hands-Free toggle failed (error {err}).");
+        ShowToast(ok
+            ? (wantEnabled ? T("Hands-Free (HFP) включён (права выданы на сессию)", "Hands-Free enabled (elevated session)") : T("Hands-Free отключён — чистый A2DP стерео", "Hands-Free disabled — pure A2DP stereo"))
+            : T("Не удалось переключить Hands-Free", "Failed to toggle Hands-Free"));
+        await Task.Delay(350);
+        SyncHandsFreeUi();
+    }
+
+    private async Task ExecuteStartupMonoAsync(bool on)
+    {
+        AppendLog($"Elevated session started — restarting Audiosrv for Mono Audio -> {(on ? "ON" : "OFF")}...");
+        var (ok, _, err) = await Task.Run(() => WindowsMonoAudio.RestartAudioService());
+        if (!ok)
+        {
+            AppendLog($"Audiosrv restart failed (err={err}); reverting registry.");
+            WindowsMonoAudio.SetRegistryState(!on);
+        }
+        else
+        {
+            AppendLog($"Windows Mono Audio -> {(on ? "ON" : "OFF")} applied (elevated session active — no further UAC).");
+        }
+        ShowToast(ok
+            ? (on ? T("Моно-аудио Windows включено (права выданы на сессию)", "Windows Mono Audio enabled (elevated session)") : T("Моно-аудио Windows отключено (стерео)", "Windows Mono Audio disabled (stereo)"))
+            : T("Не удалось перезапустить службу звука Windows", "Failed to restart Windows Audio service"));
+        SyncWindowsMonoUi();
+    }
+
+    private static bool TryRelaunchElevated(string arguments)
     {
         try
         {
@@ -865,18 +917,14 @@ public partial class MainWindow : Window
             var psi = new ProcessStartInfo
             {
                 FileName = exePath,
-                Arguments = $"--set-hfp {btAddr} {(enable ? 1 : 0)}",
+                Arguments = arguments,
                 UseShellExecute = true,
-                Verb = "runas",
-                WindowStyle = ProcessWindowStyle.Hidden
+                Verb = "runas"
             };
-            using var proc = Process.Start(psi);
-            if (proc == null) return false;
-            proc.WaitForExit();
-            return proc.ExitCode == 0;
+            return Process.Start(psi) != null;
         }
         catch { return false; }
-    });
+    }
 
     private void SyncWindowsMonoUi()
     {
@@ -900,22 +948,32 @@ public partial class MainWindow : Window
             var (ok, needsElev, err) = await Task.Run(() => WindowsMonoAudio.RestartAudioService());
             if (!ok && needsElev)
             {
-                AppendLog("Audiosrv restart requires Administrator privileges — launching UAC helper...");
-                var (elevOk, elevCode) = await RunElevatedHelperAsync("--restart-audiosrv");
-                ok = elevOk;
-                err = elevCode;
+                AppendLog("Audiosrv restart requires Administrator privileges — relaunching elevated for this session...");
+                if (TryRelaunchElevated($"--elevate-mono {(on ? 1 : 0)}"))
+                {
+                    DisconnectAll(manual: false);
+                    _allowExit = true;
+                    Close();
+                    return;
+                }
+                AppendLog("Elevation cancelled by user; reverting registry.");
+                WindowsMonoAudio.SetRegistryState(!on);
+                ShowToast(T("Отменено (UAC)", "Elevation cancelled (UAC)"));
+                ChkWinMono.IsEnabled = true;
+                SyncWindowsMonoUi();
+                return;
             }
             applied = ok;
             if (!ok)
             {
-                AppendLog($"Audiosrv restart failed/cancelled (err={err}); reverting registry.");
+                AppendLog($"Audiosrv restart failed (err={err}); reverting registry.");
                 WindowsMonoAudio.SetRegistryState(!on);
             }
         }
 
         AppendLog(applied
             ? $"Windows Mono Audio -> {(on ? "ON" : "OFF")} applied."
-            : "Windows Mono Audio toggle cancelled or failed.");
+            : "Windows Mono Audio toggle failed.");
         ShowToast(applied
             ? (on ? T("Моно-аудио Windows включено", "Windows Mono Audio enabled") : T("Моно-аудио Windows отключено (стерео)", "Windows Mono Audio disabled (stereo)"))
             : T("Не удалось перезапустить службу звука Windows", "Failed to restart Windows Audio service"));
@@ -923,29 +981,6 @@ public partial class MainWindow : Window
         ChkWinMono.IsEnabled = true;
         SyncWindowsMonoUi();
     }
-
-    private static Task<(bool Ok, int ExitCode)> RunElevatedHelperAsync(string arguments) => Task.Run(() =>
-    {
-        try
-        {
-            var exePath = Compat.CurrentExePath;
-            if (string.IsNullOrEmpty(exePath)) return (false, -1);
-            var psi = new ProcessStartInfo
-            {
-                FileName = exePath,
-                Arguments = arguments,
-                UseShellExecute = true,
-                Verb = "runas",
-                WindowStyle = ProcessWindowStyle.Hidden
-            };
-            using var proc = Process.Start(psi);
-            if (proc == null) return (false, -2);
-            proc.WaitForExit();
-            return (proc.ExitCode == 0, proc.ExitCode);
-        }
-        catch (System.ComponentModel.Win32Exception ex) { return (false, ex.NativeErrorCode); }
-        catch { return (false, -3); }
-    });
 
     // ─── CONNECTION & POLLING ───────────────────────────────────────────────
 

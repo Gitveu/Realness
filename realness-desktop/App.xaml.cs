@@ -41,7 +41,28 @@ public partial class App : System.Windows.Application
         }
 
         base.OnStartup(e);
-        var main = new MainWindow();
+
+        string? startupAction = null;
+        ulong startupAddr = 0;
+        bool startupFlag = false;
+
+        // One-time-per-session UAC handoff: relaunch elevated, apply HFP/Mono, and stay elevated for the session
+        if (e.Args.Length == 3 && e.Args[0] == "--elevate-hfp" &&
+            ulong.TryParse(e.Args[1], out var elevAddr) &&
+            (e.Args[2] == "0" || e.Args[2] == "1"))
+        {
+            startupAction = "hfp";
+            startupAddr = elevAddr;
+            startupFlag = e.Args[2] == "1";
+        }
+        else if (e.Args.Length == 2 && e.Args[0] == "--elevate-mono" &&
+                 (e.Args[1] == "0" || e.Args[1] == "1"))
+        {
+            startupAction = "mono";
+            startupFlag = e.Args[1] == "1";
+        }
+
+        var main = new MainWindow(startupAction, startupAddr, startupFlag);
         MainWindow = main;
         main.Show();
     }
