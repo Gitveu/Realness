@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
@@ -189,62 +191,74 @@ public static class WindowsMonoAudio
 
     public static (bool Ok, bool NeedsElevation, int ErrorCode) RestartAudioService()
     {
-        const uint SC_MANAGER_CONNECT = 0x0001;
-        const uint SERVICE_QUERY_STATUS = 0x0004;
-        const uint SERVICE_START = 0x0010;
-        const uint SERVICE_STOP = 0x0020;
-        const uint SERVICE_CONTROL_STOP = 0x00000001;
-        const uint SERVICE_STOPPED = 0x00000001;
-        const uint SERVICE_RUNNING = 0x00000004;
-
-        IntPtr scm = OpenSCManager(null, null, SC_MANAGER_CONNECT);
-        if (scm == IntPtr.Zero)
-        {
-            int e = Marshal.GetLastWin32Error();
-            return (false, e == 5, e);
-        }
+        var stoppedDeps = new List<string>();
         try
         {
-            IntPtr svc = OpenService(scm, "Audiosrv", SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS);
-            if (svc == IntPtr.Zero)
+            using var audio = new ServiceController("Audiosrv");
+            audio.Refresh();
+            if (audio.Status != ServiceControllerStatus.Stopped && audio.Status != ServiceControllerStatus.StopPending)
             {
-                int e = Marshal.GetLastWin32Error();
-                return (false, e == 5, e);
+                StopServiceWithDependents(audio, stoppedDeps);
             }
-            try
+            else if (audio.Status == ServiceControllerStatus.StopPending)
             {
-                SERVICE_STATUS st = default;
-                if (QueryServiceStatus(svc, ref st) && st.dwCurrentState != SERVICE_STOPPED)
-                {
-                    if (!ControlService(svc, SERVICE_CONTROL_STOP, ref st))
-                    {
-                        int e = Marshal.GetLastWin32Error();
-                        if (e != 1062) return (false, e == 5, e); // 1062 = ERROR_SERVICE_NOT_ACTIVE
-                    }
-                    var stopDeadline = Environment.TickCount + 6000;
-                    while (Environment.TickCount < stopDeadline)
-                    {
-                        if (QueryServiceStatus(svc, ref st) && st.dwCurrentState == SERVICE_STOPPED) break;
-                        Thread.Sleep(100);
-                    }
-                }
+                audio.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(8));
+            }
 
-                if (!StartService(svc, 0, IntPtr.Zero))
-                {
-                    int e = Marshal.GetLastWin32Error();
-                    if (e != 1056) return (false, e == 5, e); // 1056 = ERROR_SERVICE_ALREADY_RUNNING
-                }
-                var startDeadline = Environment.TickCount + 6000;
-                while (Environment.TickCount < startDeadline)
-                {
-                    if (QueryServiceStatus(svc, ref st) && st.dwCurrentState == SERVICE_RUNNING) return (true, false, 0);
-                    Thread.Sleep(100);
-                }
-                return (true, false, 0);
+            audio.Refresh();
+            if (audio.Status != ServiceControllerStatus.Running)
+            {
+                audio.Start();
+                audio.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(8));
             }
-            finally { CloseServiceHandle(svc); }
+
+            // Restore any dependent services (e.g. ASUS LightingService) that were running before
+            for (int i = stoppedDeps.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    using var dep = new ServiceController(stoppedDeps[i]);
+                    dep.Refresh();
+                    if (dep.Status == ServiceControllerStatus.Stopped) dep.Start();
+                }
+                catch { }
+            }
+            return (true, false, 0);
         }
-        finally { CloseServiceHandle(scm); }
+        catch (InvalidOperationException ex) when (ex.InnerException is Win32Exception w32)
+        {
+            return (false, w32.NativeErrorCode == 5, w32.NativeErrorCode);
+        }
+        catch (Win32Exception w32)
+        {
+            return (false, w32.NativeErrorCode == 5, w32.NativeErrorCode);
+        }
+        catch (Exception)
+        {
+            return (false, false, 1);
+        }
+    }
+
+    private static void StopServiceWithDependents(ServiceController svc, List<string> stoppedDeps)
+    {
+        foreach (var dep in svc.DependentServices)
+        {
+            using (dep)
+            {
+                dep.Refresh();
+                if (dep.Status != ServiceControllerStatus.Stopped && dep.Status != ServiceControllerStatus.StopPending)
+                {
+                    StopServiceWithDependents(dep, stoppedDeps);
+                    stoppedDeps.Add(dep.ServiceName);
+                }
+            }
+        }
+        svc.Refresh();
+        if (svc.Status != ServiceControllerStatus.Stopped)
+        {
+            if (svc.Status != ServiceControllerStatus.StopPending) svc.Stop();
+            svc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(8));
+        }
     }
 
     public static void OpenWindowsAudioAccessibility()
@@ -252,30 +266,6 @@ public static class WindowsMonoAudio
         try { Process.Start(new ProcessStartInfo("ms-settings:easeofaccess-audio") { UseShellExecute = true }); }
         catch { }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SERVICE_STATUS
-    {
-        public uint dwServiceType, dwCurrentState, dwControlsAccepted, dwWin32ExitCode, dwServiceSpecificExitCode, dwCheckPoint, dwWaitHint;
-    }
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr OpenSCManager(string? machineName, string? databaseName, uint dwDesiredAccess);
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr OpenService(IntPtr hSCManager, string lpServiceName, uint dwDesiredAccess);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool QueryServiceStatus(IntPtr hService, ref SERVICE_STATUS lpServiceStatus);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool ControlService(IntPtr hService, uint dwControl, ref SERVICE_STATUS lpServiceStatus);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool StartService(IntPtr hService, int dwNumServiceArgs, IntPtr lpServiceArgVectors);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool CloseServiceHandle(IntPtr hSCObject);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);

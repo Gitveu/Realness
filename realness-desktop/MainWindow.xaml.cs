@@ -901,7 +901,9 @@ public partial class MainWindow : Window
             if (!ok && needsElev)
             {
                 AppendLog("Audiosrv restart requires Administrator privileges — launching UAC helper...");
-                ok = await RunElevatedHelperAsync("--restart-audiosrv");
+                var (elevOk, elevCode) = await RunElevatedHelperAsync("--restart-audiosrv");
+                ok = elevOk;
+                err = elevCode;
             }
             applied = ok;
             if (!ok)
@@ -916,18 +918,18 @@ public partial class MainWindow : Window
             : "Windows Mono Audio toggle cancelled or failed.");
         ShowToast(applied
             ? (on ? T("Моно-аудио Windows включено", "Windows Mono Audio enabled") : T("Моно-аудио Windows отключено (стерео)", "Windows Mono Audio disabled (stereo)"))
-            : T("Нужны права администратора для перезапуска звука Windows", "Admin privileges required to apply Windows Mono Audio"));
+            : T("Не удалось перезапустить службу звука Windows", "Failed to restart Windows Audio service"));
 
         ChkWinMono.IsEnabled = true;
         SyncWindowsMonoUi();
     }
 
-    private static Task<bool> RunElevatedHelperAsync(string arguments) => Task.Run(() =>
+    private static Task<(bool Ok, int ExitCode)> RunElevatedHelperAsync(string arguments) => Task.Run(() =>
     {
         try
         {
             var exePath = Compat.CurrentExePath;
-            if (string.IsNullOrEmpty(exePath)) return false;
+            if (string.IsNullOrEmpty(exePath)) return (false, -1);
             var psi = new ProcessStartInfo
             {
                 FileName = exePath,
@@ -937,11 +939,12 @@ public partial class MainWindow : Window
                 WindowStyle = ProcessWindowStyle.Hidden
             };
             using var proc = Process.Start(psi);
-            if (proc == null) return false;
+            if (proc == null) return (false, -2);
             proc.WaitForExit();
-            return proc.ExitCode == 0;
+            return (proc.ExitCode == 0, proc.ExitCode);
         }
-        catch { return false; }
+        catch (System.ComponentModel.Win32Exception ex) { return (false, ex.NativeErrorCode); }
+        catch { return (false, -3); }
     });
 
     // ─── CONNECTION & POLLING ───────────────────────────────────────────────
